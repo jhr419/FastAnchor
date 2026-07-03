@@ -6,8 +6,10 @@
 
 #include <Eigen/Geometry>
 #include <geometry_msgs/msg/pose_with_covariance_stamped.hpp>
+#include <geometry_msgs/msg/pose_stamped.hpp>
 #include <geometry_msgs/msg/transform_stamped.hpp>
 #include <nav_msgs/msg/odometry.hpp>
+#include <nav_msgs/msg/path.hpp>
 #include <pcl/common/transforms.h>
 #include <pcl/filters/voxel_grid.h>
 #include <pcl/io/pcd_io.h>
@@ -22,6 +24,11 @@
 #include <tf2/LinearMath/Quaternion.h>
 #include <tf2_geometry_msgs/tf2_geometry_msgs.hpp>
 #include <tf2_ros/transform_broadcaster.h>
+
+#include "fast_anchor_interfaces/msg/icp_result.hpp"
+#include "fast_anchor_interfaces/msg/localization_status.hpp"
+#include "fast_anchor_interfaces/srv/relocalize.hpp"
+#include "fast_anchor_interfaces/srv/reset_localization.hpp"
 
 namespace
 {
@@ -55,6 +62,24 @@ geometry_msgs::msg::Pose affineToPose(const Eigen::Affine3d & affine)
   pose.orientation.z = q.z();
   pose.orientation.w = q.w();
   return pose;
+}
+
+geometry_msgs::msg::TransformStamped affineToTransform(
+  const builtin_interfaces::msg::Time & stamp,
+  const std::string & parent_frame,
+  const std::string & child_frame,
+  const Eigen::Affine3d & affine)
+{
+  geometry_msgs::msg::TransformStamped transform;
+  transform.header.stamp = stamp;
+  transform.header.frame_id = parent_frame;
+  transform.child_frame_id = child_frame;
+  const auto pose = affineToPose(affine);
+  transform.transform.translation.x = pose.position.x;
+  transform.transform.translation.y = pose.position.y;
+  transform.transform.translation.z = pose.position.z;
+  transform.transform.rotation = pose.orientation;
+  return transform;
 }
 
 Eigen::Affine3d makeTransform(
@@ -94,11 +119,11 @@ void downsample(
 
 }  // namespace
 
-class IcpLocalizationNode : public rclcpp::Node
+class FastAnchorLocalizationNode : public rclcpp::Node
 {
 public:
-  IcpLocalizationNode()
-  : Node("icp_localization_node")
+  FastAnchorLocalizationNode()
+  : Node("fast_anchor_localization_node")
   {
     map_pcd_path_ = declare_parameter<std::string>("map_pcd_path", "");
     icp_map_pcd_path_ = declare_parameter<std::string>("icp_map_pcd_path", map_pcd_path_);
@@ -118,6 +143,21 @@ public:
     publish_base_tf_ = declare_parameter<bool>("publish_base_tf", true);
     odom_coincident_with_base_ = declare_parameter<bool>("odom_coincident_with_base", false);
     publish_map_cloud_ = declare_parameter<bool>("publish_map_cloud", true);
+
+    pose_topic_ = declare_parameter<std::string>("pose_topic", "icp_pose");
+    odom_output_topic_ = declare_parameter<std::string>("odom_output_topic", "icp_odom");
+    path_topic_ = declare_parameter<std::string>("path_topic", "icp_path");
+    status_topic_ = declare_parameter<std::string>("status_topic", "icp_status");
+    icp_result_topic_ = declare_parameter<std::string>("icp_result_topic", "icp_result");
+    aligned_cloud_topic_ = declare_parameter<std::string>("aligned_cloud_topic", "icp_aligned_cloud");
+    icp_map_topic_ = declare_parameter<std::string>("icp_map_topic", "icp_map");
+    visualization_map_topic_ =
+      declare_parameter<std::string>("visualization_map_topic", "icp_visualization_map");
+    relocalize_service_name_ =
+      declare_parameter<std::string>("relocalize_service_name", "fast_anchor_relocalize");
+    reset_localization_service_name_ =
+      declare_parameter<std::string>("reset_localization_service_name", "fast_anchor_reset_localization");
+    max_path_size_ = declare_parameter<int>("max_path_size", 10000);
 
     min_range_ = declare_parameter<double>("min_range", 0.5);
     max_range_ = declare_parameter<double>("max_range", 60.0);
@@ -142,6 +182,50 @@ public:
       declare_parameter<std::vector<double>>("initial_pose_xyz", {0.0, 0.0, 0.0});
     const auto initial_pose_rpy =
       declare_parameter<std::vector<double>>("initial_pose_rpy", {0.0, 0.0, 0.0});
+
+    map_frame_ = declare_parameter<std::string>("frames.map_frame", map_frame_);
+    odom_frame_ = declare_parameter<std::string>("frames.odom_frame", odom_frame_);
+    base_frame_ = declare_parameter<std::string>("frames.base_frame", base_frame_);
+    lidar_frame_ = declare_parameter<std::string>("frames.lidar_frame", "livox_frame");
+
+    odom_topic_ = declare_parameter<std::string>("topics.fast_lio_odom", odom_topic_);
+    scan_topic_ = declare_parameter<std::string>("topics.fast_lio_cloud", scan_topic_);
+    initialpose_topic_ = declare_parameter<std::string>("topics.initial_pose", initialpose_topic_);
+    pose_topic_ = declare_parameter<std::string>("topics.output_pose", pose_topic_);
+    odom_output_topic_ = declare_parameter<std::string>("topics.output_odom", odom_output_topic_);
+    path_topic_ = declare_parameter<std::string>("topics.output_path", path_topic_);
+    status_topic_ = declare_parameter<std::string>("topics.output_status", status_topic_);
+    icp_result_topic_ = declare_parameter<std::string>("topics.icp_result", icp_result_topic_);
+    aligned_cloud_topic_ = declare_parameter<std::string>("topics.aligned_cloud", aligned_cloud_topic_);
+    icp_map_topic_ = declare_parameter<std::string>("topics.local_map", icp_map_topic_);
+    visualization_map_topic_ = declare_parameter<std::string>("topics.global_map", visualization_map_topic_);
+
+    map_pcd_path_ = declare_parameter<std::string>("map.pcd_path", map_pcd_path_);
+    icp_map_pcd_path_ = declare_parameter<std::string>("map.icp_pcd_path", icp_map_pcd_path_);
+    visualization_map_pcd_path_ =
+      declare_parameter<std::string>("map.visualization_pcd_path", visualization_map_pcd_path_);
+    map_leaf_size_ = declare_parameter<double>("map.voxel_leaf_size", map_leaf_size_);
+    publish_map_cloud_ = declare_parameter<bool>("map.publish_global_map", publish_map_cloud_);
+
+    scan_leaf_size_ = declare_parameter<double>("cloud_preprocess.voxel_leaf_size", scan_leaf_size_);
+    min_range_ = declare_parameter<double>("cloud_preprocess.min_range", min_range_);
+    max_range_ = declare_parameter<double>("cloud_preprocess.max_range", max_range_);
+    source_non_ground_filter_en_ =
+      declare_parameter<bool>("cloud_preprocess.enable_height_filter", source_non_ground_filter_en_);
+    source_non_ground_min_z_ =
+      declare_parameter<double>("cloud_preprocess.min_z", source_non_ground_min_z_);
+
+    max_iterations_ = declare_parameter<int>("icp.max_iterations", max_iterations_);
+    max_correspondence_distance_ =
+      declare_parameter<double>("icp.max_correspondence_distance", max_correspondence_distance_);
+    transformation_epsilon_ =
+      declare_parameter<double>("icp.transformation_epsilon", transformation_epsilon_);
+    euclidean_fitness_epsilon_ =
+      declare_parameter<double>("icp.euclidean_fitness_epsilon", euclidean_fitness_epsilon_);
+    fitness_score_threshold_ =
+      declare_parameter<double>("icp.fitness_score_threshold", fitness_score_threshold_);
+    relocalization_interval_s_ =
+      declare_parameter<double>("icp.relocalization_interval_s", relocalization_interval_s_);
 
     base_to_body_ = makeTransform(base_to_body_xyz, base_to_body_rpy);
     body_to_base_ = base_to_body_.inverse();
@@ -192,29 +276,47 @@ public:
 
     odom_sub_ = create_subscription<nav_msgs::msg::Odometry>(
       odom_topic_, 50,
-      std::bind(&IcpLocalizationNode::odomCallback, this, std::placeholders::_1));
+      std::bind(&FastAnchorLocalizationNode::odomCallback, this, std::placeholders::_1));
     scan_sub_ = create_subscription<sensor_msgs::msg::PointCloud2>(
       scan_topic_, rclcpp::SensorDataQoS(),
-      std::bind(&IcpLocalizationNode::scanCallback, this, std::placeholders::_1));
+      std::bind(&FastAnchorLocalizationNode::scanCallback, this, std::placeholders::_1));
     initialpose_sub_ = create_subscription<geometry_msgs::msg::PoseWithCovarianceStamped>(
       initialpose_topic_, 5,
-      std::bind(&IcpLocalizationNode::initialPoseCallback, this, std::placeholders::_1));
+      std::bind(&FastAnchorLocalizationNode::initialPoseCallback, this, std::placeholders::_1));
 
-    pose_pub_ = create_publisher<geometry_msgs::msg::PoseWithCovarianceStamped>("icp_pose", 10);
-    aligned_pub_ = create_publisher<sensor_msgs::msg::PointCloud2>("icp_aligned_cloud", 2);
+    pose_pub_ = create_publisher<geometry_msgs::msg::PoseWithCovarianceStamped>(pose_topic_, 10);
+    odom_pub_ = create_publisher<nav_msgs::msg::Odometry>(odom_output_topic_, 10);
+    path_pub_ = create_publisher<nav_msgs::msg::Path>(path_topic_, 10);
+    status_pub_ =
+      create_publisher<fast_anchor_interfaces::msg::LocalizationStatus>(status_topic_, 10);
+    icp_result_pub_ =
+      create_publisher<fast_anchor_interfaces::msg::IcpResult>(icp_result_topic_, 10);
+    aligned_pub_ = create_publisher<sensor_msgs::msg::PointCloud2>(aligned_cloud_topic_, 2);
     icp_map_pub_ = create_publisher<sensor_msgs::msg::PointCloud2>(
-      "icp_map", rclcpp::QoS(1).transient_local().reliable());
+      icp_map_topic_, rclcpp::QoS(1).transient_local().reliable());
     visualization_map_pub_ = create_publisher<sensor_msgs::msg::PointCloud2>(
-      "icp_visualization_map", rclcpp::QoS(1).transient_local().reliable());
+      visualization_map_topic_, rclcpp::QoS(1).transient_local().reliable());
     reset_srv_ = create_service<std_srvs::srv::Trigger>(
       reset_service_name_,
-      std::bind(&IcpLocalizationNode::resetCallback, this, std::placeholders::_1, std::placeholders::_2));
+      std::bind(
+        &FastAnchorLocalizationNode::resetCallback, this,
+        std::placeholders::_1, std::placeholders::_2));
+    relocalize_srv_ = create_service<fast_anchor_interfaces::srv::Relocalize>(
+      relocalize_service_name_,
+      std::bind(
+        &FastAnchorLocalizationNode::relocalizeCallback, this,
+        std::placeholders::_1, std::placeholders::_2));
+    reset_localization_srv_ = create_service<fast_anchor_interfaces::srv::ResetLocalization>(
+      reset_localization_service_name_,
+      std::bind(
+        &FastAnchorLocalizationNode::resetLocalizationCallback, this,
+        std::placeholders::_1, std::placeholders::_2));
     fastlio_reset_client_ = create_client<std_srvs::srv::Trigger>(fastlio_reset_service_);
     tf_broadcaster_ = std::make_unique<tf2_ros::TransformBroadcaster>(*this);
 
     if (publish_map_cloud_) {
       map_publish_timer_ = create_wall_timer(
-        std::chrono::seconds(1), std::bind(&IcpLocalizationNode::publishMapCloud, this));
+        std::chrono::seconds(1), std::bind(&FastAnchorLocalizationNode::publishMapCloud, this));
     }
 
     RCLCPP_INFO(
@@ -233,6 +335,9 @@ public:
       "Localization reset service ready: %s, FAST-LIO reset target: %s",
       reset_service_name_.c_str(),
       fastlio_reset_service_.c_str());
+    publishStatus(
+      now(), fast_anchor_interfaces::msg::LocalizationStatus::UNINITIALIZED,
+      "waiting for map, odometry, and initial pose", false, -1.0);
   }
 
 private:
@@ -263,6 +368,13 @@ private:
       applyInitialPoseLocked(pending_initial_map_to_base_);
       RCLCPP_INFO(get_logger(), "Applied cached initial pose after odometry became available.");
     }
+    publishStatus(
+      msg->header.stamp,
+      have_initial_pose_ ?
+      fast_anchor_interfaces::msg::LocalizationStatus::TRACKING :
+      fast_anchor_interfaces::msg::LocalizationStatus::INITIALIZING,
+      have_initial_pose_ ? "odometry ready" : "waiting for initial pose",
+      last_icp_converged_, last_icp_fitness_score_);
   }
 
   pcl::PointCloud<PointType>::Ptr loadMapCloud(const std::string & path) const
@@ -342,14 +454,70 @@ private:
     }
   }
 
+  void relocalizeCallback(
+    const fast_anchor_interfaces::srv::Relocalize::Request::ConstSharedPtr request,
+    const fast_anchor_interfaces::srv::Relocalize::Response::SharedPtr response)
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const Eigen::Affine3d map_to_base = poseToAffine(request->initial_pose.pose.pose);
+    if (!have_odom_) {
+      pending_initial_map_to_base_ = map_to_base;
+      have_pending_initial_pose_ = true;
+      response->success = true;
+      response->message = "Initial pose cached; waiting for FAST-LIO odometry.";
+      response->fitness_score = last_icp_fitness_score_;
+      publishStatus(
+        request->initial_pose.header.stamp,
+        fast_anchor_interfaces::msg::LocalizationStatus::WAITING_FOR_LIO,
+        response->message, false, last_icp_fitness_score_);
+      return;
+    }
+
+    applyInitialPoseLocked(map_to_base);
+    response->success = true;
+    response->message = "Initial pose accepted; ICP relocalization is enabled.";
+    response->fitness_score = last_icp_fitness_score_;
+    publishStatus(
+      request->initial_pose.header.stamp,
+      fast_anchor_interfaces::msg::LocalizationStatus::RELOCALIZING,
+      response->message, last_icp_converged_, last_icp_fitness_score_);
+  }
+
+  void resetLocalizationCallback(
+    const fast_anchor_interfaces::srv::ResetLocalization::Request::ConstSharedPtr request,
+    const fast_anchor_interfaces::srv::ResetLocalization::Response::SharedPtr response)
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    resetLocalizationStateLocked();
+    if (request->reset_to_initial_pose && use_initial_pose_param_ && have_odom_) {
+      map_to_odom_ = initial_map_to_base_ * latest_odom_to_base_.inverse();
+      have_initial_pose_ = true;
+      response->message = "Localization reset to initial_pose_* parameters.";
+    } else {
+      response->message = "Localization state reset; publish /initialpose before ICP resumes.";
+    }
+    response->success = true;
+    publishStatus(
+      now(), fast_anchor_interfaces::msg::LocalizationStatus::UNINITIALIZED,
+      response->message, false, -1.0);
+  }
+
   void resetLocalizationState()
   {
     std::lock_guard<std::mutex> lock(mutex_);
+    resetLocalizationStateLocked();
+  }
+
+  void resetLocalizationStateLocked()
+  {
     map_to_odom_ = Eigen::Affine3d::Identity();
     pending_initial_map_to_base_ = Eigen::Affine3d::Identity();
     have_initial_pose_ = false;
     have_pending_initial_pose_ = false;
     last_icp_stamp_ = rclcpp::Time(0, 0, RCL_ROS_TIME);
+    last_icp_fitness_score_ = -1.0;
+    last_icp_converged_ = false;
+    path_msg_.poses.clear();
   }
 
   bool requestFastlioReset()
@@ -393,24 +561,36 @@ private:
       RCLCPP_WARN_THROTTLE(
         get_logger(), *get_clock(), 3000,
         "ICP map is empty; cannot localize.");
+      publishStatus(
+        msg->header.stamp, fast_anchor_interfaces::msg::LocalizationStatus::WAITING_FOR_MAP,
+        "ICP map is empty", false, last_icp_fitness_score_);
       return;
     }
     if (!have_odom_) {
       RCLCPP_WARN_THROTTLE(
         get_logger(), *get_clock(), 3000,
         "Waiting for odometry on %s.", odom_topic_.c_str());
+      publishStatus(
+        msg->header.stamp, fast_anchor_interfaces::msg::LocalizationStatus::WAITING_FOR_LIO,
+        "waiting for FAST-LIO odometry", false, last_icp_fitness_score_);
       return;
     }
     if (!have_initial_pose_) {
       RCLCPP_WARN_THROTTLE(
         get_logger(), *get_clock(), 3000,
         "Waiting for initial pose on %s.", initialpose_topic_.c_str());
+      publishStatus(
+        msg->header.stamp, fast_anchor_interfaces::msg::LocalizationStatus::INITIALIZING,
+        "waiting for initial pose", false, last_icp_fitness_score_);
       return;
     }
 
     const rclcpp::Time stamp(msg->header.stamp);
     if ((stamp - last_icp_stamp_).seconds() < relocalization_interval_s_) {
       publishTfAndPose(msg->header.stamp, map_to_odom_ * latest_odom_to_base_, -1.0);
+      publishStatus(
+        msg->header.stamp, fast_anchor_interfaces::msg::LocalizationStatus::TRACKING,
+        "tracking with latest map->odom correction", last_icp_converged_, last_icp_fitness_score_);
       return;
     }
     last_icp_stamp_ = stamp;
@@ -420,6 +600,9 @@ private:
       RCLCPP_WARN_THROTTLE(
         get_logger(), *get_clock(), 3000,
         "Filtered scan has too few points for ICP: %zu.", source_base->size());
+      publishStatus(
+        msg->header.stamp, fast_anchor_interfaces::msg::LocalizationStatus::LOST,
+        "filtered scan has too few points for ICP", false, last_icp_fitness_score_);
       return;
     }
 
@@ -430,6 +613,8 @@ private:
 
     const double fitness = icp_.getFitnessScore();
     if (!icp_.hasConverged() || fitness > fitness_score_threshold_) {
+      last_icp_fitness_score_ = fitness;
+      last_icp_converged_ = false;
       RCLCPP_WARN_THROTTLE(
         get_logger(), *get_clock(), 1000,
         "ICP rejected: converged=%s fitness=%.4f threshold=%.4f",
@@ -437,14 +622,24 @@ private:
         fitness, fitness_score_threshold_);
       publishTfAndPose(msg->header.stamp, guess_map_to_base, fitness);
       publishAlignedCloud(aligned, msg->header.stamp);
+      publishIcpResult(msg->header.stamp, false, fitness, guess_map_to_base);
+      publishStatus(
+        msg->header.stamp, fast_anchor_interfaces::msg::LocalizationStatus::LOST,
+        "ICP rejected by convergence or fitness threshold", false, fitness);
       return;
     }
 
     const Eigen::Affine3f refined_f(icp_.getFinalTransformation());
     const Eigen::Affine3d refined_map_to_base(refined_f.matrix().cast<double>());
     map_to_odom_ = refined_map_to_base * latest_odom_to_base_.inverse();
+    last_icp_fitness_score_ = fitness;
+    last_icp_converged_ = true;
     publishTfAndPose(msg->header.stamp, refined_map_to_base, fitness);
     publishAlignedCloud(aligned, msg->header.stamp);
+    publishIcpResult(msg->header.stamp, true, fitness, refined_map_to_base);
+    publishStatus(
+      msg->header.stamp, fast_anchor_interfaces::msg::LocalizationStatus::TRACKING,
+      "ICP accepted", true, fitness);
     RCLCPP_INFO_THROTTLE(
       get_logger(), *get_clock(), 1000,
       "ICP accepted: fitness=%.4f source_points=%zu", fitness, source_base->size());
@@ -490,30 +685,15 @@ private:
     const double fitness)
   {
     if (publish_tf_) {
-      geometry_msgs::msg::TransformStamped transform;
-      transform.header.stamp = stamp;
-      transform.header.frame_id = map_frame_;
-      transform.child_frame_id = odom_frame_;
-      const auto pose = affineToPose(odom_coincident_with_base_ ? map_to_base : map_to_odom_);
-      transform.transform.translation.x = pose.position.x;
-      transform.transform.translation.y = pose.position.y;
-      transform.transform.translation.z = pose.position.z;
-      transform.transform.rotation = pose.orientation;
+      const auto transform = affineToTransform(
+        stamp, map_frame_, odom_frame_, odom_coincident_with_base_ ? map_to_base : map_to_odom_);
       tf_broadcaster_->sendTransform(transform);
     }
 
     if (publish_base_tf_) {
-      geometry_msgs::msg::TransformStamped transform;
-      transform.header.stamp = stamp;
-      transform.header.frame_id = odom_frame_;
-      transform.child_frame_id = base_frame_;
       const auto odom_to_base =
         odom_coincident_with_base_ ? Eigen::Affine3d::Identity() : latest_odom_to_base_;
-      const auto pose = affineToPose(odom_to_base);
-      transform.transform.translation.x = pose.position.x;
-      transform.transform.translation.y = pose.position.y;
-      transform.transform.translation.z = pose.position.z;
-      transform.transform.rotation = pose.orientation;
+      const auto transform = affineToTransform(stamp, odom_frame_, base_frame_, odom_to_base);
       tf_broadcaster_->sendTransform(transform);
     }
 
@@ -527,6 +707,71 @@ private:
     pose_msg.pose.covariance[14] = covariance;
     pose_msg.pose.covariance[35] = covariance;
     pose_pub_->publish(pose_msg);
+
+    nav_msgs::msg::Odometry odom_msg;
+    odom_msg.header = pose_msg.header;
+    odom_msg.child_frame_id = base_frame_;
+    odom_msg.pose = pose_msg.pose;
+    odom_pub_->publish(odom_msg);
+
+    geometry_msgs::msg::PoseStamped path_pose;
+    path_pose.header = pose_msg.header;
+    path_pose.pose = pose_msg.pose.pose;
+    path_msg_.header.stamp = stamp;
+    path_msg_.header.frame_id = map_frame_;
+    path_msg_.poses.push_back(path_pose);
+    if (max_path_size_ > 0 && static_cast<int>(path_msg_.poses.size()) > max_path_size_) {
+      const auto erase_count = path_msg_.poses.size() - static_cast<size_t>(max_path_size_);
+      path_msg_.poses.erase(path_msg_.poses.begin(), path_msg_.poses.begin() + erase_count);
+    }
+    path_pub_->publish(path_msg_);
+  }
+
+  void publishIcpResult(
+    const builtin_interfaces::msg::Time & stamp,
+    const bool converged,
+    const double fitness,
+    const Eigen::Affine3d & corrected_map_to_base) const
+  {
+    fast_anchor_interfaces::msg::IcpResult result_msg;
+    result_msg.header.stamp = stamp;
+    result_msg.header.frame_id = map_frame_;
+    result_msg.converged = converged;
+    result_msg.fitness_score = fitness;
+
+    result_msg.corrected_pose.header = result_msg.header;
+    result_msg.corrected_pose.pose.pose = affineToPose(corrected_map_to_base);
+    const double covariance = fitness >= 0.0 ? std::max(0.001, fitness) : 0.25;
+    result_msg.corrected_pose.pose.covariance[0] = covariance;
+    result_msg.corrected_pose.pose.covariance[7] = covariance;
+    result_msg.corrected_pose.pose.covariance[14] = covariance;
+    result_msg.corrected_pose.pose.covariance[35] = covariance;
+    result_msg.map_to_odom = affineToTransform(
+      stamp, map_frame_, odom_frame_,
+      odom_coincident_with_base_ ? corrected_map_to_base : map_to_odom_);
+    icp_result_pub_->publish(result_msg);
+  }
+
+  void publishStatus(
+    const builtin_interfaces::msg::Time & stamp,
+    const uint8_t state,
+    const std::string & state_text,
+    const bool icp_converged,
+    const double fitness) const
+  {
+    fast_anchor_interfaces::msg::LocalizationStatus status_msg;
+    status_msg.header.stamp = stamp;
+    status_msg.header.frame_id = map_frame_;
+    status_msg.state = state;
+    status_msg.state_text = state_text;
+    status_msg.initialized = have_initial_pose_;
+    status_msg.tracking =
+      have_odom_ && have_initial_pose_ && icp_map_cloud_ && !icp_map_cloud_->empty();
+    status_msg.icp_converged = icp_converged;
+    status_msg.icp_fitness_score = fitness;
+    status_msg.translation_error = 0.0;
+    status_msg.rotation_error_deg = 0.0;
+    status_pub_->publish(status_msg);
   }
 
   void publishAlignedCloud(
@@ -567,16 +812,28 @@ private:
   std::string scan_topic_;
   std::string initialpose_topic_;
   std::string reset_service_name_;
+  std::string relocalize_service_name_;
+  std::string reset_localization_service_name_;
   std::string fastlio_reset_service_;
   std::string source_odom_frame_;
   std::string map_frame_;
   std::string odom_frame_;
   std::string base_frame_;
+  std::string lidar_frame_;
+  std::string pose_topic_;
+  std::string odom_output_topic_;
+  std::string path_topic_;
+  std::string status_topic_;
+  std::string icp_result_topic_;
+  std::string aligned_cloud_topic_;
+  std::string icp_map_topic_;
+  std::string visualization_map_topic_;
   bool publish_tf_ = true;
   bool publish_base_tf_ = true;
   bool odom_coincident_with_base_ = false;
   bool publish_map_cloud_ = true;
   bool use_initial_pose_param_ = false;
+  int max_path_size_ = 10000;
 
   double min_range_ = 0.5;
   double max_range_ = 60.0;
@@ -602,10 +859,13 @@ private:
   Eigen::Affine3d map_to_odom_ = Eigen::Affine3d::Identity();
   builtin_interfaces::msg::Time latest_odom_stamp_;
   rclcpp::Time last_icp_stamp_{0, 0, RCL_ROS_TIME};
+  double last_icp_fitness_score_ = -1.0;
+  bool last_icp_converged_ = false;
   bool have_odom_ = false;
   bool have_scan_ = false;
   bool have_initial_pose_ = false;
   bool have_pending_initial_pose_ = false;
+  nav_msgs::msg::Path path_msg_;
 
   pcl::PointCloud<PointType>::Ptr icp_map_cloud_;
   pcl::PointCloud<PointType>::Ptr visualization_map_cloud_;
@@ -615,8 +875,14 @@ private:
   rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr scan_sub_;
   rclcpp::Subscription<geometry_msgs::msg::PoseWithCovarianceStamped>::SharedPtr initialpose_sub_;
   rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr reset_srv_;
+  rclcpp::Service<fast_anchor_interfaces::srv::Relocalize>::SharedPtr relocalize_srv_;
+  rclcpp::Service<fast_anchor_interfaces::srv::ResetLocalization>::SharedPtr reset_localization_srv_;
   rclcpp::Client<std_srvs::srv::Trigger>::SharedPtr fastlio_reset_client_;
   rclcpp::Publisher<geometry_msgs::msg::PoseWithCovarianceStamped>::SharedPtr pose_pub_;
+  rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr odom_pub_;
+  rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr path_pub_;
+  rclcpp::Publisher<fast_anchor_interfaces::msg::LocalizationStatus>::SharedPtr status_pub_;
+  rclcpp::Publisher<fast_anchor_interfaces::msg::IcpResult>::SharedPtr icp_result_pub_;
   rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr aligned_pub_;
   rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr icp_map_pub_;
   rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr visualization_map_pub_;
@@ -627,7 +893,7 @@ private:
 int main(int argc, char ** argv)
 {
   rclcpp::init(argc, argv);
-  rclcpp::spin(std::make_shared<IcpLocalizationNode>());
+  rclcpp::spin(std::make_shared<FastAnchorLocalizationNode>());
   rclcpp::shutdown();
   return 0;
 }
