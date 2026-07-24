@@ -585,16 +585,6 @@ private:
       return;
     }
 
-    const rclcpp::Time stamp(msg->header.stamp);
-    if ((stamp - last_icp_stamp_).seconds() < relocalization_interval_s_) {
-      publishTfAndPose(msg->header.stamp, map_to_odom_ * latest_odom_to_base_, -1.0);
-      publishStatus(
-        msg->header.stamp, fast_anchor_interfaces::msg::LocalizationStatus::TRACKING,
-        "tracking with latest map->odom correction", last_icp_converged_, last_icp_fitness_score_);
-      return;
-    }
-    last_icp_stamp_ = stamp;
-
     auto source_base = makeSourceCloud(*msg);
     if (static_cast<int>(source_base->size()) < min_scan_points_) {
       RCLCPP_WARN_THROTTLE(
@@ -607,6 +597,23 @@ private:
     }
 
     const Eigen::Affine3d guess_map_to_base = map_to_odom_ * latest_odom_to_base_;
+    const rclcpp::Time stamp(msg->header.stamp);
+    if ((stamp - last_icp_stamp_).seconds() < relocalization_interval_s_) {
+      // ICP intentionally runs at a lower rate than the LiDAR. For intermediate
+      // scans, apply the latest map->odom correction to the current (not cached)
+      // cloud so aligned_cloud follows the sensor input rate.
+      pcl::PointCloud<PointType> aligned;
+      pcl::transformPointCloud(
+        *source_base, aligned, guess_map_to_base.matrix().cast<float>());
+      publishTfAndPose(msg->header.stamp, guess_map_to_base, -1.0);
+      publishAlignedCloud(aligned, msg->header.stamp);
+      publishStatus(
+        msg->header.stamp, fast_anchor_interfaces::msg::LocalizationStatus::TRACKING,
+        "tracking with latest map->odom correction", last_icp_converged_, last_icp_fitness_score_);
+      return;
+    }
+    last_icp_stamp_ = stamp;
+
     pcl::PointCloud<PointType> aligned;
     icp_.setInputSource(source_base);
     icp_.align(aligned, guess_map_to_base.matrix().cast<float>());

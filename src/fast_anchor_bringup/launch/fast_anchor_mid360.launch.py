@@ -1,5 +1,5 @@
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
+from launch.actions import DeclareLaunchArgument, GroupAction, IncludeLaunchDescription
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
@@ -21,6 +21,7 @@ def generate_launch_description():
     fastlio_lidar_topic = LaunchConfiguration("fastlio_lidar_topic")
     fastlio_imu_topic = LaunchConfiguration("fastlio_imu_topic")
     fastlio_lidar_type = LaunchConfiguration("fastlio_lidar_type")
+    fastlio_localization_mode = LaunchConfiguration("fastlio_localization_mode")
     rviz_config = LaunchConfiguration("rviz_config")
 
     default_config = PathJoinSubstitution([
@@ -63,22 +64,37 @@ def generate_launch_description():
         DeclareLaunchArgument("fastlio_lidar_topic", default_value="/livox/lidar"),
         DeclareLaunchArgument("fastlio_imu_topic", default_value="/livox/imu"),
         DeclareLaunchArgument("fastlio_lidar_type", default_value="1"),
-        IncludeLaunchDescription(
-            PythonLaunchDescriptionSource(livox_launch),
-            condition=IfCondition(start_livox_driver),
+        # The bundled FAST-LIO odom-only branch skips LiDAR map matching and
+        # quickly drifts under pure IMU integration. Keep normal scan matching
+        # enabled; map publication and PCD saving remain disabled by YAML.
+        DeclareLaunchArgument("fastlio_localization_mode", default_value="false"),
+        GroupAction(
+            scoped=True,
+            actions=[
+                IncludeLaunchDescription(
+                    PythonLaunchDescriptionSource(livox_launch),
+                    condition=IfCondition(start_livox_driver),
+                ),
+            ],
         ),
-        IncludeLaunchDescription(
-            PythonLaunchDescriptionSource(fastlio_launch),
-            condition=IfCondition(start_fastlio),
-            launch_arguments={
-                "use_sim_time": use_sim_time,
-                "config_path": PathJoinSubstitution([FindPackageShare("fast_lio"), "config"]),
-                "config_file": fastlio_config_file,
-                "rviz": start_fastlio_rviz,
-                "lid_topic": fastlio_lidar_topic,
-                "imu_topic": fastlio_imu_topic,
-                "lidar_type": fastlio_lidar_type,
-            }.items(),
+        GroupAction(
+            scoped=True,
+            actions=[
+                IncludeLaunchDescription(
+                    PythonLaunchDescriptionSource(fastlio_launch),
+                    condition=IfCondition(start_fastlio),
+                    launch_arguments={
+                        "use_sim_time": use_sim_time,
+                        "config_path": PathJoinSubstitution([FindPackageShare("fast_lio"), "config"]),
+                        "config_file": fastlio_config_file,
+                        "rviz": start_fastlio_rviz,
+                        "lid_topic": fastlio_lidar_topic,
+                        "imu_topic": fastlio_imu_topic,
+                        "lidar_type": fastlio_lidar_type,
+                        "localization_mode": fastlio_localization_mode,
+                    }.items(),
+                ),
+            ],
         ),
         Node(
             package="fast_anchor_localization",

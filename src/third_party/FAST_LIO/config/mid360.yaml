@@ -55,10 +55,10 @@
             dynamic_filter_search_radius: 0.6 # 世界坐标系历史地图支撑搜索半径，单位 m
             dynamic_filter_min_neighbors: 3 # 搜索半径内至少多少个历史地图点才允许写入地图
             extrinsic_est_en:  false        # 是否在线估计 IMU 到雷达外参
-            extrinsic_T: [ -0.011, -0.02329, 0.04412 ] # 雷达到 IMU 的平移外参
-            extrinsic_R: [ 1., 0., 0.,
-                            0., 1., 0.,
-                            0., 0., 1.]    # 雷达到 IMU 的旋转外参
+            extrinsic_T: [ -0.016683, -0.005301,  0.054252 ] # 雷达到 IMU 的平移外参
+            extrinsic_R: [ 0.999883, -0.000407, -0.015288,
+                           0.000355,  0.999994, -0.003396,
+                           0.015289,  0.003390,  0.999877]    # 雷达到 IMU 的旋转外参
 
         publish:
             path_en: true                  # 是否发布轨迹 Path

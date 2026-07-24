@@ -232,6 +232,15 @@ Visualization Manager:
         Reliability Policy: Reliable
         Value: /Odometry
       Value: true
+    - Class: rviz_default_plugins/InteractiveMarkers
+      Enable Transparency: true
+      Enabled: true
+      Interactive Markers Namespace: /scan_planner_pose_markers
+      Name: 定位与目标交互标记
+      Show Axes: false
+      Show Descriptions: true
+      Show Visual Aids: true
+      Value: true
   Enabled: true
   Global Options:
     Background Color: 35; 35; 35
@@ -243,6 +252,8 @@ Visualization Manager:
       Hide Inactive Objects: true
     - Class: rviz_default_plugins/MoveCamera
     - Class: rviz_default_plugins/Select
+    - Class: scan_planner/PublishInitialPose
+    - Class: scan_planner/PublishGoalPose
     - Class: rviz_default_plugins/SetInitialPose
       Covariance x: 0.25
       Covariance y: 0.25
