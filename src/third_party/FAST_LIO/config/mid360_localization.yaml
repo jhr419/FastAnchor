@@ -17,7 +17,7 @@
 
         rosbag:
             enable: false                  # 是否直接读取 ros2 bag 建图；true 时不需要 ros2 bag play
-            path: "/media/jhr/T9/Datasets/Indoor_Office/cu_indoor_office/"                       # ros2 bag 目录路径，例如 /home/user/data/bag_0
+            path: ""                       # Set when rosbag mode is enabled.
             storage_id: "sqlite3"          # rosbag2 存储后端，常见为 sqlite3 或 mcap
             auto_shutdown: true            # bag 读取完成后是否自动退出节点并保存地图
 

@@ -172,6 +172,9 @@ public:
     max_iterations_ = declare_parameter<int>("max_iterations", 40);
     fitness_score_threshold_ = declare_parameter<double>("fitness_score_threshold", 1.0);
     relocalization_interval_s_ = declare_parameter<double>("relocalization_interval_s", 0.2);
+    aligned_cloud_interval_s_ = declare_parameter<double>("aligned_cloud_interval_s", 0.0);
+    aligned_cloud_publish_rate_hz_ = declare_parameter<double>("aligned_cloud_publish_rate_hz", 25.0);
+    path_publish_interval_s_ = declare_parameter<double>("path_publish_interval_s", 0.0);
     use_initial_pose_param_ = declare_parameter<bool>("use_initial_pose_param", false);
 
     const auto base_to_body_xyz =
@@ -226,6 +229,12 @@ public:
       declare_parameter<double>("icp.fitness_score_threshold", fitness_score_threshold_);
     relocalization_interval_s_ =
       declare_parameter<double>("icp.relocalization_interval_s", relocalization_interval_s_);
+    aligned_cloud_interval_s_ =
+      declare_parameter<double>("output.aligned_cloud_interval_s", aligned_cloud_interval_s_);
+    aligned_cloud_publish_rate_hz_ =
+      declare_parameter<double>("output.aligned_cloud_publish_rate_hz", aligned_cloud_publish_rate_hz_);
+    path_publish_interval_s_ =
+      declare_parameter<double>("output.path_publish_interval_s", path_publish_interval_s_);
 
     base_to_body_ = makeTransform(base_to_body_xyz, base_to_body_rpy);
     body_to_base_ = base_to_body_.inverse();
@@ -254,19 +263,24 @@ public:
         icp_map_pcd_path_.c_str(), icp_map_cloud_->size(), map_leaf_size_);
     }
 
-    visualization_map_cloud_ = loadMapCloud(visualization_map_pcd_path_);
-    if (!visualization_map_cloud_ || visualization_map_cloud_->empty()) {
-      RCLCPP_WARN(
-        get_logger(),
-        "Visualization map PCD is empty: '%s'. Falling back to ICP target map for display.",
-        visualization_map_pcd_path_.c_str());
+    if (visualization_map_pcd_path_ == icp_map_pcd_path_) {
       visualization_map_cloud_ = icp_map_cloud_;
+      RCLCPP_INFO(get_logger(), "Reusing the ICP map for visualization; no duplicate PCD copy was loaded.");
     } else {
-      downsample(visualization_map_cloud_, map_leaf_size_);
-      RCLCPP_INFO(
-        get_logger(),
-        "Loaded visualization map: %s points=%zu leaf=%.3f",
-        visualization_map_pcd_path_.c_str(), visualization_map_cloud_->size(), map_leaf_size_);
+      visualization_map_cloud_ = loadMapCloud(visualization_map_pcd_path_);
+      if (!visualization_map_cloud_ || visualization_map_cloud_->empty()) {
+        RCLCPP_WARN(
+          get_logger(),
+          "Visualization map PCD is empty: '%s'. Falling back to ICP target map for display.",
+          visualization_map_pcd_path_.c_str());
+        visualization_map_cloud_ = icp_map_cloud_;
+      } else {
+        downsample(visualization_map_cloud_, map_leaf_size_);
+        RCLCPP_INFO(
+          get_logger(),
+          "Loaded visualization map: %s points=%zu leaf=%.3f",
+          visualization_map_pcd_path_.c_str(), visualization_map_cloud_->size(), map_leaf_size_);
+      }
     }
 
     icp_.setMaximumIterations(max_iterations_);
@@ -292,6 +306,16 @@ public:
     icp_result_pub_ =
       create_publisher<fast_anchor_interfaces::msg::IcpResult>(icp_result_topic_, 10);
     aligned_pub_ = create_publisher<sensor_msgs::msg::PointCloud2>(aligned_cloud_topic_, 2);
+    if (aligned_cloud_publish_rate_hz_ > 0.0) {
+      aligned_cloud_callback_group_ = create_callback_group(
+        rclcpp::CallbackGroupType::MutuallyExclusive);
+      const auto aligned_cloud_period = std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::duration<double>(1.0 / aligned_cloud_publish_rate_hz_));
+      aligned_cloud_publish_timer_ = create_wall_timer(
+        aligned_cloud_period,
+        std::bind(&FastAnchorLocalizationNode::publishCachedAlignedCloud, this),
+        aligned_cloud_callback_group_);
+    }
     icp_map_pub_ = create_publisher<sensor_msgs::msg::PointCloud2>(
       icp_map_topic_, rclcpp::QoS(1).transient_local().reliable());
     visualization_map_pub_ = create_publisher<sensor_msgs::msg::PointCloud2>(
@@ -316,7 +340,8 @@ public:
 
     if (publish_map_cloud_) {
       map_publish_timer_ = create_wall_timer(
-        std::chrono::seconds(1), std::bind(&FastAnchorLocalizationNode::publishMapCloud, this));
+        std::chrono::milliseconds(250),
+        std::bind(&FastAnchorLocalizationNode::publishMapCloudOnce, this));
     }
 
     RCLCPP_INFO(
@@ -335,6 +360,10 @@ public:
       "Localization reset service ready: %s, FAST-LIO reset target: %s",
       reset_service_name_.c_str(),
       fastlio_reset_service_.c_str());
+    RCLCPP_INFO(
+      get_logger(),
+      "Aligned cloud processing interval %.3fs, fixed publication rate %.1f Hz",
+      aligned_cloud_interval_s_, aligned_cloud_publish_rate_hz_);
     publishStatus(
       now(), fast_anchor_interfaces::msg::LocalizationStatus::UNINITIALIZED,
       "waiting for map, odometry, and initial pose", false, -1.0);
@@ -515,6 +544,12 @@ private:
     have_initial_pose_ = false;
     have_pending_initial_pose_ = false;
     last_icp_stamp_ = rclcpp::Time(0, 0, RCL_ROS_TIME);
+    last_aligned_cloud_stamp_ = rclcpp::Time(0, 0, RCL_ROS_TIME);
+    last_path_publish_stamp_ = rclcpp::Time(0, 0, RCL_ROS_TIME);
+    {
+      std::lock_guard<std::mutex> aligned_lock(aligned_cloud_mutex_);
+      latest_aligned_cloud_msg_.reset();
+    }
     last_icp_fitness_score_ = -1.0;
     last_icp_converged_ = false;
     path_msg_.poses.clear();
@@ -585,6 +620,19 @@ private:
       return;
     }
 
+    const Eigen::Affine3d guess_map_to_base = map_to_odom_ * latest_odom_to_base_;
+    const rclcpp::Time stamp(msg->header.stamp);
+    const double since_last_icp = (stamp - last_icp_stamp_).seconds();
+    const double since_last_aligned = (stamp - last_aligned_cloud_stamp_).seconds();
+    const bool icp_due = last_icp_stamp_.nanoseconds() == 0 || since_last_icp < 0.0 ||
+      since_last_icp >= relocalization_interval_s_;
+    const bool aligned_cloud_due = aligned_cloud_interval_s_ <= 0.0 ||
+      last_aligned_cloud_stamp_.nanoseconds() == 0 || since_last_aligned < 0.0 ||
+      since_last_aligned >= aligned_cloud_interval_s_;
+    if (!icp_due && !aligned_cloud_due) {
+      return;
+    }
+
     auto source_base = makeSourceCloud(*msg);
     if (static_cast<int>(source_base->size()) < min_scan_points_) {
       RCLCPP_WARN_THROTTLE(
@@ -596,9 +644,7 @@ private:
       return;
     }
 
-    const Eigen::Affine3d guess_map_to_base = map_to_odom_ * latest_odom_to_base_;
-    const rclcpp::Time stamp(msg->header.stamp);
-    if ((stamp - last_icp_stamp_).seconds() < relocalization_interval_s_) {
+    if (!icp_due) {
       // ICP intentionally runs at a lower rate than the LiDAR. For intermediate
       // scans, apply the latest map->odom correction to the current (not cached)
       // cloud so aligned_cloud follows the sensor input rate.
@@ -607,6 +653,7 @@ private:
         *source_base, aligned, guess_map_to_base.matrix().cast<float>());
       publishTfAndPose(msg->header.stamp, guess_map_to_base, -1.0);
       publishAlignedCloud(aligned, msg->header.stamp);
+      last_aligned_cloud_stamp_ = stamp;
       publishStatus(
         msg->header.stamp, fast_anchor_interfaces::msg::LocalizationStatus::TRACKING,
         "tracking with latest map->odom correction", last_icp_converged_, last_icp_fitness_score_);
@@ -629,6 +676,7 @@ private:
         fitness, fitness_score_threshold_);
       publishTfAndPose(msg->header.stamp, guess_map_to_base, fitness);
       publishAlignedCloud(aligned, msg->header.stamp);
+      last_aligned_cloud_stamp_ = stamp;
       publishIcpResult(msg->header.stamp, false, fitness, guess_map_to_base);
       publishStatus(
         msg->header.stamp, fast_anchor_interfaces::msg::LocalizationStatus::LOST,
@@ -643,6 +691,7 @@ private:
     last_icp_converged_ = true;
     publishTfAndPose(msg->header.stamp, refined_map_to_base, fitness);
     publishAlignedCloud(aligned, msg->header.stamp);
+    last_aligned_cloud_stamp_ = stamp;
     publishIcpResult(msg->header.stamp, true, fitness, refined_map_to_base);
     publishStatus(
       msg->header.stamp, fast_anchor_interfaces::msg::LocalizationStatus::TRACKING,
@@ -731,7 +780,15 @@ private:
       const auto erase_count = path_msg_.poses.size() - static_cast<size_t>(max_path_size_);
       path_msg_.poses.erase(path_msg_.poses.begin(), path_msg_.poses.begin() + erase_count);
     }
-    path_pub_->publish(path_msg_);
+    const rclcpp::Time path_stamp(stamp);
+    const double since_last_path = (path_stamp - last_path_publish_stamp_).seconds();
+    const bool path_due = path_publish_interval_s_ <= 0.0 ||
+      last_path_publish_stamp_.nanoseconds() == 0 || since_last_path < 0.0 ||
+      since_last_path >= path_publish_interval_s_;
+    if (path_due && path_pub_->get_subscription_count() > 0) {
+      path_pub_->publish(path_msg_);
+      last_path_publish_stamp_ = path_stamp;
+    }
   }
 
   void publishIcpResult(
@@ -783,35 +840,77 @@ private:
 
   void publishAlignedCloud(
     const pcl::PointCloud<PointType> & aligned,
-    const builtin_interfaces::msg::Time & stamp) const
+    const builtin_interfaces::msg::Time & stamp)
   {
+    if (aligned_pub_->get_subscription_count() == 0) {
+      return;
+    }
     sensor_msgs::msg::PointCloud2 cloud_msg;
     pcl::toROSMsg(aligned, cloud_msg);
     cloud_msg.header.stamp = stamp;
     cloud_msg.header.frame_id = map_frame_;
-    aligned_pub_->publish(cloud_msg);
+    if (aligned_cloud_publish_rate_hz_ > 0.0) {
+      std::lock_guard<std::mutex> lock(aligned_cloud_mutex_);
+      latest_aligned_cloud_msg_ =
+        std::make_shared<const sensor_msgs::msg::PointCloud2>(std::move(cloud_msg));
+    } else {
+      aligned_pub_->publish(cloud_msg);
+    }
   }
 
-  void publishMapCloud() const
+  void publishCachedAlignedCloud()
   {
-    if (visualization_map_cloud_ && !visualization_map_cloud_->empty()) {
+    if (aligned_pub_->get_subscription_count() == 0) {
+      return;
+    }
+    sensor_msgs::msg::PointCloud2::ConstSharedPtr cloud_msg;
+    {
+      std::lock_guard<std::mutex> lock(aligned_cloud_mutex_);
+      cloud_msg = latest_aligned_cloud_msg_;
+    }
+    if (!cloud_msg) {
+      return;
+    }
+    // Preserve the acquisition stamp. Downstream mapping can distinguish a
+    // genuinely new LiDAR observation from a fixed-rate repeat of the cache.
+    aligned_pub_->publish(*cloud_msg);
+  }
+
+  void publishMapCloudOnce()
+  {
+    const bool publish_visualization_map = !visualization_map_published_ &&
+      visualization_map_pub_->get_subscription_count() > 0;
+    const bool publish_icp_map = !icp_map_published_ &&
+      icp_map_pub_->get_subscription_count() > 0;
+    if (!publish_visualization_map && !publish_icp_map) {
+      return;
+    }
+    if (publish_visualization_map && visualization_map_cloud_ &&
+      !visualization_map_cloud_->empty())
+    {
       sensor_msgs::msg::PointCloud2 cloud_msg;
       pcl::toROSMsg(*visualization_map_cloud_, cloud_msg);
       cloud_msg.header.stamp = now();
       cloud_msg.header.frame_id = map_frame_;
       visualization_map_pub_->publish(cloud_msg);
+      visualization_map_published_ = true;
     }
 
-    if (icp_map_cloud_ && !icp_map_cloud_->empty()) {
+    if (publish_icp_map && icp_map_cloud_ && !icp_map_cloud_->empty()) {
       sensor_msgs::msg::PointCloud2 cloud_msg;
       pcl::toROSMsg(*icp_map_cloud_, cloud_msg);
       cloud_msg.header.stamp = now();
       cloud_msg.header.frame_id = map_frame_;
       icp_map_pub_->publish(cloud_msg);
+      icp_map_published_ = true;
+    }
+    if (visualization_map_published_ && icp_map_published_ && map_publish_timer_) {
+      map_publish_timer_->cancel();
     }
   }
 
   std::mutex mutex_;
+  std::mutex aligned_cloud_mutex_;
   std::string map_pcd_path_;
   std::string icp_map_pcd_path_;
   std::string visualization_map_pcd_path_;
@@ -839,6 +938,8 @@ private:
   bool publish_base_tf_ = true;
   bool odom_coincident_with_base_ = false;
   bool publish_map_cloud_ = true;
+  bool visualization_map_published_ = false;
+  bool icp_map_published_ = false;
   bool use_initial_pose_param_ = false;
   int max_path_size_ = 10000;
 
@@ -855,6 +956,9 @@ private:
   int max_iterations_ = 40;
   double fitness_score_threshold_ = 1.0;
   double relocalization_interval_s_ = 0.2;
+  double aligned_cloud_interval_s_ = 0.0;
+  double aligned_cloud_publish_rate_hz_ = 25.0;
+  double path_publish_interval_s_ = 0.0;
   double fastlio_reset_timeout_s_ = 1.0;
 
   Eigen::Affine3d base_to_body_ = Eigen::Affine3d::Identity();
@@ -866,6 +970,8 @@ private:
   Eigen::Affine3d map_to_odom_ = Eigen::Affine3d::Identity();
   builtin_interfaces::msg::Time latest_odom_stamp_;
   rclcpp::Time last_icp_stamp_{0, 0, RCL_ROS_TIME};
+  rclcpp::Time last_aligned_cloud_stamp_{0, 0, RCL_ROS_TIME};
+  rclcpp::Time last_path_publish_stamp_{0, 0, RCL_ROS_TIME};
   double last_icp_fitness_score_ = -1.0;
   bool last_icp_converged_ = false;
   bool have_odom_ = false;
@@ -894,13 +1000,19 @@ private:
   rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr icp_map_pub_;
   rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr visualization_map_pub_;
   rclcpp::TimerBase::SharedPtr map_publish_timer_;
+  rclcpp::TimerBase::SharedPtr aligned_cloud_publish_timer_;
+  rclcpp::CallbackGroup::SharedPtr aligned_cloud_callback_group_;
+  sensor_msgs::msg::PointCloud2::ConstSharedPtr latest_aligned_cloud_msg_;
   std::unique_ptr<tf2_ros::TransformBroadcaster> tf_broadcaster_;
 };
 
 int main(int argc, char ** argv)
 {
   rclcpp::init(argc, argv);
-  rclcpp::spin(std::make_shared<FastAnchorLocalizationNode>());
+  auto node = std::make_shared<FastAnchorLocalizationNode>();
+  rclcpp::executors::MultiThreadedExecutor executor(rclcpp::ExecutorOptions(), 2);
+  executor.add_node(node);
+  executor.spin();
   rclcpp::shutdown();
   return 0;
 }

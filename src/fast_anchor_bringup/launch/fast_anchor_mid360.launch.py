@@ -1,15 +1,55 @@
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, GroupAction, IncludeLaunchDescription
+from launch.actions import (
+    DeclareLaunchArgument,
+    GroupAction,
+    IncludeLaunchDescription,
+    LogInfo,
+    OpaqueFunction,
+)
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
+from launch.substitutions import LaunchConfiguration, PathJoinSubstitution, PythonExpression
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 from launch_ros.substitutions import FindPackageShare
+
+
+LIVOX_LAUNCH_FILES = {
+    "mid360": "msg_MID360_launch.py",
+    "mid360s": "msg_MID360s_launch.py",
+}
+
+LIO_BACKENDS = ("fastlio2", "yifanlio")
+
+
+def _include_livox_driver(context):
+    lidar_model = LaunchConfiguration("lidar_model").perform(context)
+    try:
+        launch_file = LIVOX_LAUNCH_FILES[lidar_model]
+    except KeyError as exc:
+        supported_models = ", ".join(LIVOX_LAUNCH_FILES)
+        raise RuntimeError(
+            f"Unsupported lidar_model '{lidar_model}'. "
+            f"Choose one of: {supported_models}."
+        ) from exc
+
+    livox_launch = PathJoinSubstitution([
+        FindPackageShare("livox_ros_driver2"),
+        "launch_ROS2",
+        launch_file,
+    ])
+
+    return [
+        IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(livox_launch),
+            condition=IfCondition(LaunchConfiguration("start_livox_driver")),
+        )
+    ]
 
 
 def generate_launch_description():
     use_sim_time = LaunchConfiguration("use_sim_time")
-    start_livox_driver = LaunchConfiguration("start_livox_driver")
+    lio_backend = LaunchConfiguration("lio_backend")
     start_fastlio = LaunchConfiguration("start_fastlio")
     start_fastlio_rviz = LaunchConfiguration("start_fastlio_rviz")
     start_rviz = LaunchConfiguration("rviz")
@@ -22,7 +62,19 @@ def generate_launch_description():
     fastlio_imu_topic = LaunchConfiguration("fastlio_imu_topic")
     fastlio_lidar_type = LaunchConfiguration("fastlio_lidar_type")
     fastlio_localization_mode = LaunchConfiguration("fastlio_localization_mode")
+    yifanlio_config_path = LaunchConfiguration("yifanlio_config_path")
+    yifanlio_publish_tf = LaunchConfiguration("yifanlio_publish_tf")
+    yifanlio_adapter_config = LaunchConfiguration("yifanlio_adapter_config")
     rviz_config = LaunchConfiguration("rviz_config")
+    map_frame = LaunchConfiguration("map_frame")
+    odom_frame = LaunchConfiguration("odom_frame")
+    base_frame = LaunchConfiguration("base_frame")
+    initial_pose_topic = LaunchConfiguration("initial_pose_topic")
+    output_odom_topic = LaunchConfiguration("output_odom_topic")
+    aligned_cloud_topic = LaunchConfiguration("aligned_cloud_topic")
+    aligned_cloud_interval_s = LaunchConfiguration("aligned_cloud_interval_s")
+    aligned_cloud_publish_rate_hz = LaunchConfiguration("aligned_cloud_publish_rate_hz")
+    path_publish_interval_s = LaunchConfiguration("path_publish_interval_s")
 
     default_config = PathJoinSubstitution([
         FindPackageShare("fast_anchor_bringup"),
@@ -34,21 +86,59 @@ def generate_launch_description():
         "rviz",
         "fast_anchor.rviz",
     ])
-
-    livox_launch = PathJoinSubstitution([
-        FindPackageShare("livox_ros_driver2"),
-        "launch_ROS2",
-        "msg_MID360_launch.py",
+    default_yifanlio_adapter_config = PathJoinSubstitution([
+        FindPackageShare("yifan_lio_adapter"),
+        "config",
+        "yifan_lio_adapter.yaml",
     ])
+
     fastlio_launch = PathJoinSubstitution([
         FindPackageShare("fast_lio"),
         "launch",
         "mapping.launch.py",
     ])
 
+    fastlio_enabled = PythonExpression([
+        "'", lio_backend, "' == 'fastlio2' and '", start_fastlio, "' == 'true'",
+    ])
+    yifanlio_enabled = PythonExpression(["'", lio_backend, "' == 'yifanlio'"])
+
     return LaunchDescription([
         DeclareLaunchArgument("use_sim_time", default_value="false"),
+        DeclareLaunchArgument(
+            "lio_backend",
+            default_value="fastlio2",
+            choices=list(LIO_BACKENDS),
+            description="Select LIO frontend: fastlio2 (default) or yifanlio",
+        ),
+        DeclareLaunchArgument("map_frame", default_value="map"),
+        DeclareLaunchArgument("odom_frame", default_value="camera_init"),
+        DeclareLaunchArgument("base_frame", default_value="base_link"),
+        DeclareLaunchArgument("initial_pose_topic", default_value="/initialpose"),
+        DeclareLaunchArgument("output_odom_topic", default_value="/fast_anchor/odom"),
+        DeclareLaunchArgument("aligned_cloud_topic", default_value="/fast_anchor/aligned_cloud"),
+        DeclareLaunchArgument(
+            "aligned_cloud_interval_s",
+            default_value="0.0",
+            description="Minimum aligned-cloud period; 0 publishes every input scan",
+        ),
+        DeclareLaunchArgument(
+            "aligned_cloud_publish_rate_hz",
+            default_value="25.0",
+            description="Fixed aligned-cloud output rate; 0 publishes only fresh input scans",
+        ),
+        DeclareLaunchArgument(
+            "path_publish_interval_s",
+            default_value="0.5",
+            description="Minimum full localization-path publication period",
+        ),
         DeclareLaunchArgument("start_livox_driver", default_value="true"),
+        DeclareLaunchArgument(
+            "lidar_model",
+            default_value="mid360s",
+            choices=list(LIVOX_LAUNCH_FILES),
+            description="Livox LiDAR model used to select the driver launch file",
+        ),
         DeclareLaunchArgument("start_fastlio", default_value="true"),
         DeclareLaunchArgument("start_fastlio_rviz", default_value="false"),
         DeclareLaunchArgument("rviz", default_value="true"),
@@ -68,13 +158,26 @@ def generate_launch_description():
         # quickly drifts under pure IMU integration. Keep normal scan matching
         # enabled; map publication and PCD saving remain disabled by YAML.
         DeclareLaunchArgument("fastlio_localization_mode", default_value="false"),
+        DeclareLaunchArgument(
+            "yifanlio_config_path",
+            default_value="root_localization.yaml",
+            description="yifanLIO root config (relative to lio/yaml)",
+        ),
+        DeclareLaunchArgument(
+            "yifanlio_publish_tf",
+            default_value="false",
+            description="Disable yifanLIO's own TF; the adapter/FastAnchor provide the TF tree",
+        ),
+        DeclareLaunchArgument(
+            "yifanlio_adapter_config",
+            default_value=default_yifanlio_adapter_config,
+            description="yifan_lio_adapter parameter YAML",
+        ),
+        LogInfo(msg=["[FastAnchor] LIO backend: ", lio_backend]),
         GroupAction(
             scoped=True,
             actions=[
-                IncludeLaunchDescription(
-                    PythonLaunchDescriptionSource(livox_launch),
-                    condition=IfCondition(start_livox_driver),
-                ),
+                OpaqueFunction(function=_include_livox_driver),
             ],
         ),
         GroupAction(
@@ -82,7 +185,7 @@ def generate_launch_description():
             actions=[
                 IncludeLaunchDescription(
                     PythonLaunchDescriptionSource(fastlio_launch),
-                    condition=IfCondition(start_fastlio),
+                    condition=IfCondition(fastlio_enabled),
                     launch_arguments={
                         "use_sim_time": use_sim_time,
                         "config_path": PathJoinSubstitution([FindPackageShare("fast_lio"), "config"]),
@@ -94,6 +197,31 @@ def generate_launch_description():
                         "localization_mode": fastlio_localization_mode,
                     }.items(),
                 ),
+            ],
+        ),
+        Node(
+            package="lio",
+            executable="lio",
+            name="lio_node",
+            output="screen",
+            condition=IfCondition(yifanlio_enabled),
+            parameters=[
+                {
+                    "config_path": yifanlio_config_path,
+                    "use_sim_time": use_sim_time,
+                    "publish_tf": yifanlio_publish_tf,
+                }
+            ],
+        ),
+        Node(
+            package="yifan_lio_adapter",
+            executable="yifan_lio_adapter_node",
+            name="yifan_lio_adapter_node",
+            output="screen",
+            condition=IfCondition(yifanlio_enabled),
+            parameters=[
+                yifanlio_adapter_config,
+                {"use_sim_time": use_sim_time},
             ],
         ),
         Node(
@@ -111,6 +239,27 @@ def generate_launch_description():
                     "map.pcd_path": map_pcd_path,
                     "map.visualization_pcd_path": visualization_map_pcd_path,
                     "map.icp_pcd_path": icp_map_pcd_path,
+                    "map_frame": map_frame,
+                    "odom_frame": odom_frame,
+                    "base_frame": base_frame,
+                    "frames.map_frame": map_frame,
+                    "frames.odom_frame": odom_frame,
+                    "frames.base_frame": base_frame,
+                    "initialpose_topic": initial_pose_topic,
+                    "odom_output_topic": output_odom_topic,
+                    "aligned_cloud_topic": aligned_cloud_topic,
+                    "topics.initial_pose": initial_pose_topic,
+                    "topics.output_odom": output_odom_topic,
+                    "topics.aligned_cloud": aligned_cloud_topic,
+                    "output.aligned_cloud_interval_s": ParameterValue(
+                        aligned_cloud_interval_s, value_type=float
+                    ),
+                    "output.aligned_cloud_publish_rate_hz": ParameterValue(
+                        aligned_cloud_publish_rate_hz, value_type=float
+                    ),
+                    "output.path_publish_interval_s": ParameterValue(
+                        path_publish_interval_s, value_type=float
+                    ),
                 },
             ],
         ),

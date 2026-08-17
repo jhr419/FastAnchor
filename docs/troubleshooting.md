@@ -24,9 +24,10 @@ Verify the configured PCD paths:
 
 ## Third-party Launch Include Fails
 
-`fast_anchor_mid360.launch.py` assumes:
+`fast_anchor_mid360.launch.py` uses the `lidar_model` launch argument to select:
 
-- package `livox_ros_driver2`, launch `launch_ROS2/msg_MID360_launch.py`
+- `mid360`: package `livox_ros_driver2`, launch `launch_ROS2/msg_MID360_launch.py`
+- `mid360s`: package `livox_ros_driver2`, launch `launch_ROS2/msg_MID360s_launch.py`
 - package `fast_lio`, launch `launch/mapping.launch.py`
 
 If your upstream packages differ, update the bringup launch file or pass a

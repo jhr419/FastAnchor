@@ -7,11 +7,12 @@ Launch, configuration, and RViz entry points for FastAnchor.
 ```bash
 ros2 launch fast_anchor_bringup localization_only.launch.py
 ros2 launch fast_anchor_bringup fast_anchor_mid360.launch.py
+ros2 launch fast_anchor_bringup fast_anchor_mid360.launch.py lidar_model:=mid360
 ros2 launch fast_anchor_bringup bag_localization.launch.py bag_path:=/path/to/bag
 ros2 launch fast_anchor_bringup rviz.launch.py
 ```
 
-`fast_anchor_mid360.launch.py` includes the upstream package names
-`livox_ros_driver2` and `fast_lio`. If it fails to include third-party launch
-files, verify the real package names and launch file names in the installed
-third-party packages.
+`lidar_model` accepts `mid360s` (default) and `mid360`. The selected model loads
+`msg_MID360_launch.py` or `msg_MID360s_launch.py` from `livox_ros_driver2`.
+`fast_anchor_mid360.launch.py` also includes `fast_lio`. If a third-party launch
+file cannot be included, verify the installed package and launch file names.
