@@ -5,9 +5,24 @@
 - FAST-LIO odometry: `/Odometry`
 - FAST-LIO registered cloud: `/cloud_registered_body`
 - Initial pose: `/initialpose`
+- Unitree Go2 state (optional): `/lf/sportmodestate`
+- Standard leg odometry (optional): `/leg_odom`
+- Standard wheel odometry (optional): `/wheel_odom`
 
 These are configured through `topics.fast_lio_odom`,
 `topics.fast_lio_cloud`, and `topics.initial_pose`.
+
+With `odometry_fusion_mode:=none` (the default), localization reads `/Odometry`
+directly and no fusion topics or nodes are created. With `leg` or `wheel`, the
+bringup launch selects `/fast_anchor/fusion/fused_body_odom` as its internal
+localization odometry input. Internal fusion topics are:
+
+- `/leg_odom`: standard odometry converted from Go2 `SportModeState`.
+- `/wheel_odom`: default standard wheel odometry input.
+- `/fast_anchor/fusion/fast_lio_base_odom`: adapted EKF input.
+- `/fast_anchor/fusion/filtered_base_odom`: raw EKF output.
+- `/fast_anchor/fusion/fused_body_odom`: fused odometry with the original
+  FAST-LIO body frame contract.
 
 ## Outputs
 
@@ -24,3 +39,7 @@ Bringup defaults:
 
 The node still accepts legacy flat output parameters such as `pose_topic` and
 `aligned_cloud_topic`.
+
+The output list, message types, and TF ownership are identical in `none`,
+`leg`, and `wheel` modes. Fusion only changes the internal odometry source used
+by the existing localization node.

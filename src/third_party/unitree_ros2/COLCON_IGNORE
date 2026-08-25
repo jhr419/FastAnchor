@@ -1,0 +1,2 @@
+# Unitree is built and sourced from its own cyclonedds_ws. FastAnchor consumes
+# its runtime SportModeState topic through an optional Python adapter.

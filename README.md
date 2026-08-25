@@ -2,11 +2,12 @@
 
 FastAnchor 是一个基于 FAST-LIO 前端里程计与 ICP 地图匹配锚定的 ROS2 机器人定位系统。
 
-项目的核心思想是：由 FAST-LIO 提供连续、实时的 LiDAR-Inertial Odometry，再通过 ICP 将当前点云与已有 PCD 地图匹配，计算并发布 `map -> odom` 修正关系，从而把局部里程计稳定锚定到全局地图坐标系中。
+项目的核心思想是：由 FAST-LIO 提供连续、实时的 LiDAR-Inertial Odometry，可选通过 EKF 融合足式或轮式里程计，再通过 ICP 将当前点云与已有 PCD 地图匹配，计算并发布 `map -> odom` 修正关系，从而把局部里程计稳定锚定到全局地图坐标系中。
 
 ## 功能包结构
 
 - `fast_anchor_localization`：核心 ICP 定位逻辑包。
+- `fast_anchor_fusion`：FAST-LIO + 可选足式/轮式里程计 EKF 融合与坐标系适配。
 - `fast_anchor_bringup`：系统启动、参数配置和 RViz 入口包。
 - `fast_anchor_interfaces`：自定义消息与服务接口包。
 - `fast_anchor_tools`：地图处理、bag 测试、轨迹评估等工具包。
@@ -58,6 +59,29 @@ MID360 真机一键启动：
 ```bash
 ros2 launch fast_anchor_bringup fast_anchor_mid360.launch.py
 ```
+
+MID360 + Unitree Go2 足式里程计融合：
+
+```bash
+ros2 launch fast_anchor_bringup fast_anchor_mid360.launch.py \
+  odometry_fusion_mode:=leg
+```
+
+融合默认读取 `/lf/sportmodestate`。转换器仅在运行时导入
+`unitree_go/msg/SportModeState`，FastAnchor 编译不依赖也不会构建 Unitree
+包。
+
+MID360 + 标准轮式里程计融合：
+
+```bash
+ros2 launch fast_anchor_bringup fast_anchor_mid360.launch.py \
+  odometry_fusion_mode:=wheel \
+  wheel_odom_topic:=/wheel_odom
+```
+
+`odometry_fusion_mode` 默认是 `none`，此时不启动 EKF，定位节点仍直接读取
+FAST-LIO 的 `/Odometry`，行为与改动前一致。详细配置与调参见
+`docs/odometry_fusion.md`。
 
 离线 rosbag 测试：
 
@@ -132,3 +156,4 @@ map -> odom -> base_link -> livox_frame
 - `docs/tf_tree.md`：TF 树说明。
 - `docs/parameter_guide.md`：参数说明。
 - `docs/troubleshooting.md`：常见问题排查。
+- `docs/odometry_fusion.md`：足式/轮式里程计 EKF 融合说明。

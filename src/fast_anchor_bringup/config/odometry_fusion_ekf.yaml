@@ -1,0 +1,94 @@
+unitree_sportmode_to_odom:
+  ros__parameters:
+    input_topic: "/lf/sportmodestate"
+    output_topic: "/leg_odom"
+    odom_frame: "unitree_odom"
+    base_frame: "base_link"
+    # Unitree documents SportModeState.velocity in its odometry frame. The
+    # adapter rotates it into base_link for nav_msgs/Odometry.twist.
+    velocity_in_world_frame: true
+    drop_on_error: false
+    pose_covariance_diagonal: [0.04, 0.04, 0.09, 0.03, 0.03, 0.05]
+    twist_covariance_diagonal: [0.04, 0.04, 0.09, 0.04, 0.04, 0.05]
+
+fast_anchor_odom_frame_adapter:
+  ros__parameters:
+    frames:
+      body: "body"
+      base: "base_link"
+
+    topics:
+      raw_fast_lio_odom: "/Odometry"
+      fast_lio_base_odom: "/fast_anchor/fusion/fast_lio_base_odom"
+      filtered_base_odom: "/fast_anchor/fusion/filtered_base_odom"
+      fused_body_odom: "/fast_anchor/fusion/fused_body_odom"
+
+    # This is T_base_body and must match fast_anchor_localization.yaml.
+    base_to_body_xyz: [-0.3, 0.0, -0.2]
+    base_to_body_rpy: [0.0, 0.0, 0.0]
+
+fast_anchor_ekf:
+  ros__parameters:
+    frequency: 50.0
+    sensor_timeout: 0.2
+    two_d_mode: false
+    transform_time_offset: 0.0
+    transform_timeout: 0.05
+    print_diagnostics: true
+    publish_acceleration: false
+    publish_tf: false
+    reset_on_time_jump: true
+
+    map_frame: "map"
+    odom_frame: "camera_init"
+    world_frame: "camera_init"
+    base_link_frame: "base_link"
+
+    # FAST-LIO is the absolute 6DoF pose source. The frame adapter converts its
+    # camera_init -> body pose to camera_init -> base_link before this update.
+    odom0: "/fast_anchor/fusion/fast_lio_base_odom"
+    odom0_config: [true,  true,  true,
+                   true,  true,  true,
+                   false, false, false,
+                   false, false, false,
+                   false, false, false]
+    odom0_queue_size: 20
+    odom0_nodelay: false
+    odom0_differential: false
+    odom0_relative: false
+    odom0_pose_use_child_frame: false
+
+    # The launch file overrides odom1 and odom1_config for leg or wheel mode.
+    # Only body-frame velocity is used, avoiding coupling the EKF to another
+    # odometry source's unrelated world-frame origin.
+    odom1: "/leg_odom"
+    odom1_config: [false, false, false,
+                   false, false, false,
+                   true,  true,  true,
+                   false, false, false,
+                   false, false, false]
+    odom1_queue_size: 20
+    odom1_nodelay: false
+    odom1_differential: false
+    odom1_relative: false
+
+    use_control: false
+
+    # State order: x, y, z, roll, pitch, yaw, vx, vy, vz,
+    # vroll, vpitch, vyaw, ax, ay, az.
+    process_noise_covariance: [
+      0.03, 0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,
+      0.0,  0.03, 0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,
+      0.0,  0.0,  0.04, 0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,
+      0.0,  0.0,  0.0,  0.02, 0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,
+      0.0,  0.0,  0.0,  0.0,  0.02, 0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,
+      0.0,  0.0,  0.0,  0.0,  0.0,  0.03, 0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,
+      0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.08, 0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,
+      0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.08, 0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,
+      0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.10, 0.0,  0.0,  0.0,  0.0,  0.0,  0.0,
+      0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.04, 0.0,  0.0,  0.0,  0.0,  0.0,
+      0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.04, 0.0,  0.0,  0.0,  0.0,
+      0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.05, 0.0,  0.0,  0.0,
+      0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.08, 0.0,  0.0,
+      0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.08, 0.0,
+      0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.10]

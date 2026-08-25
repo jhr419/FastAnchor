@@ -1,13 +1,18 @@
 # Architecture
 
-FastAnchor is organized as a ROS2 workspace with four in-house packages and two
-third-party packages.
+FastAnchor is organized as a ROS2 workspace with five in-house packages and
+three third-party source trees.
 
 ## In-house Packages
 
 - `fast_anchor_localization`: migrated ICP localization node. It subscribes to
   FAST-LIO odometry and registered clouds, accepts an initial pose, runs the
   existing ICP flow, and publishes corrected localization outputs.
+- `fast_anchor_fusion`: optional frame adapters for leg/wheel odometry and a
+  Unitree Go2 `SportModeState` converter around `robot_localization/ekf_node`.
+  It produces fused odometry with the same `camera_init -> body` contract
+  expected by the protected ICP implementation. In the default `none` mode,
+  none of these fusion nodes are started.
 - `fast_anchor_bringup`: launch/config/RViz orchestration.
 - `fast_anchor_interfaces`: custom status, ICP result, relocalization, and reset
   interfaces.
@@ -17,6 +22,8 @@ third-party packages.
 
 - `src/third_party/FAST_LIO`
 - `src/third_party/livox_ros_driver2`
+- `src/third_party/unitree_ros2` (runtime message definitions/reference only;
+  excluded from the FastAnchor colcon build)
 
 These packages were moved only by path. Their internal code, package names,
 CMake files, launch files, and configs are not modified by FastAnchor.

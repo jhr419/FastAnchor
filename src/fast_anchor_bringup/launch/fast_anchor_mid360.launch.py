@@ -2,7 +2,11 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, GroupAction, IncludeLaunchDescription
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
+from launch.substitutions import (
+    LaunchConfiguration,
+    PathJoinSubstitution,
+    PythonExpression,
+)
 from launch_ros.actions import Node
 from launch_ros.substitutions import FindPackageShare
 
@@ -23,6 +27,16 @@ def generate_launch_description():
     fastlio_lidar_type = LaunchConfiguration("fastlio_lidar_type")
     fastlio_localization_mode = LaunchConfiguration("fastlio_localization_mode")
     rviz_config = LaunchConfiguration("rviz_config")
+    odometry_fusion_mode = LaunchConfiguration("odometry_fusion_mode")
+    fusion_config_file = LaunchConfiguration("fusion_config_file")
+    fast_lio_odom_topic = LaunchConfiguration("fast_lio_odom_topic")
+    leg_odom_topic = LaunchConfiguration("leg_odom_topic")
+    wheel_odom_topic = LaunchConfiguration("wheel_odom_topic")
+    fused_odom_topic = LaunchConfiguration("fused_odom_topic")
+    enable_unitree_sportmode_adapter = LaunchConfiguration(
+        "enable_unitree_sportmode_adapter"
+    )
+    unitree_sportmode_topic = LaunchConfiguration("unitree_sportmode_topic")
 
     default_config = PathJoinSubstitution([
         FindPackageShare("fast_anchor_bringup"),
@@ -34,6 +48,11 @@ def generate_launch_description():
         "rviz",
         "fast_anchor.rviz",
     ])
+    default_fusion_config = PathJoinSubstitution([
+        FindPackageShare("fast_anchor_bringup"),
+        "config",
+        "odometry_fusion_ekf.yaml",
+    ])
 
     livox_launch = PathJoinSubstitution([
         FindPackageShare("livox_ros_driver2"),
@@ -44,6 +63,16 @@ def generate_launch_description():
         FindPackageShare("fast_lio"),
         "launch",
         "mapping.launch.py",
+    ])
+    fusion_launch = PathJoinSubstitution([
+        FindPackageShare("fast_anchor_bringup"),
+        "launch",
+        "odometry_fusion.launch.py",
+    ])
+    localization_odom_topic = PythonExpression([
+        "'", fused_odom_topic, "' if '", odometry_fusion_mode,
+        "'.lower() in ('leg', 'wheel') else '",
+        fast_lio_odom_topic, "'",
     ])
 
     return LaunchDescription([
@@ -68,6 +97,23 @@ def generate_launch_description():
         # quickly drifts under pure IMU integration. Keep normal scan matching
         # enabled; map publication and PCD saving remain disabled by YAML.
         DeclareLaunchArgument("fastlio_localization_mode", default_value="false"),
+        DeclareLaunchArgument("odometry_fusion_mode", default_value="none"),
+        DeclareLaunchArgument("fusion_config_file", default_value=default_fusion_config),
+        DeclareLaunchArgument("fast_lio_odom_topic", default_value="/Odometry"),
+        DeclareLaunchArgument("leg_odom_topic", default_value="/leg_odom"),
+        DeclareLaunchArgument("wheel_odom_topic", default_value="/wheel_odom"),
+        DeclareLaunchArgument(
+            "enable_unitree_sportmode_adapter",
+            default_value="true",
+        ),
+        DeclareLaunchArgument(
+            "unitree_sportmode_topic",
+            default_value="/lf/sportmodestate",
+        ),
+        DeclareLaunchArgument(
+            "fused_odom_topic",
+            default_value="/fast_anchor/fusion/fused_body_odom",
+        ),
         GroupAction(
             scoped=True,
             actions=[
@@ -85,7 +131,10 @@ def generate_launch_description():
                     condition=IfCondition(start_fastlio),
                     launch_arguments={
                         "use_sim_time": use_sim_time,
-                        "config_path": PathJoinSubstitution([FindPackageShare("fast_lio"), "config"]),
+                        "config_path": PathJoinSubstitution([
+                            FindPackageShare("fast_lio"),
+                            "config",
+                        ]),
                         "config_file": fastlio_config_file,
                         "rviz": start_fastlio_rviz,
                         "lid_topic": fastlio_lidar_topic,
@@ -95,6 +144,20 @@ def generate_launch_description():
                     }.items(),
                 ),
             ],
+        ),
+        IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(fusion_launch),
+            launch_arguments={
+                "odometry_fusion_mode": odometry_fusion_mode,
+                "use_sim_time": use_sim_time,
+                "fusion_config_file": fusion_config_file,
+                "fast_lio_odom_topic": fast_lio_odom_topic,
+                "leg_odom_topic": leg_odom_topic,
+                "wheel_odom_topic": wheel_odom_topic,
+                "fused_odom_topic": fused_odom_topic,
+                "enable_unitree_sportmode_adapter": enable_unitree_sportmode_adapter,
+                "unitree_sportmode_topic": unitree_sportmode_topic,
+            }.items(),
         ),
         Node(
             package="fast_anchor_localization",
@@ -111,6 +174,8 @@ def generate_launch_description():
                     "map.pcd_path": map_pcd_path,
                     "map.visualization_pcd_path": visualization_map_pcd_path,
                     "map.icp_pcd_path": icp_map_pcd_path,
+                    "odom_topic": localization_odom_topic,
+                    "topics.fast_lio_odom": localization_odom_topic,
                 },
             ],
         ),

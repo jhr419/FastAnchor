@@ -28,12 +28,14 @@ FastAnchor/
 |-- scripts/
 `-- src/
     |-- fast_anchor_localization/
+    |-- fast_anchor_fusion/
     |-- fast_anchor_bringup/
     |-- fast_anchor_interfaces/
     |-- fast_anchor_tools/
     `-- third_party/
         |-- FAST_LIO/
-        `-- livox_ros_driver2/
+        |-- livox_ros_driver2/
+        `-- unitree_ros2/
 ```
 
 ## Packages
@@ -74,6 +76,22 @@ Important files:
 
 Use this package for normal launching.
 
+### `fast_anchor_fusion`
+
+Optional FAST-LIO + leg/wheel odometry fusion. It contains a frame adapter, a
+runtime-only Unitree `SportModeState` to `nav_msgs/Odometry` converter, and
+uses `robot_localization/ekf_node` from bringup. It intentionally has no build
+dependency on `unitree_go`.
+
+Bringup selects fusion with `odometry_fusion_mode:=none|leg|wheel`. The default
+is `none`, which starts no fusion nodes and preserves the original direct
+FAST-LIO `/Odometry` input path. Fusion must not change FastAnchor's public
+output topics, message types, or TF ownership.
+
+Do not bypass the body/base frame adapter: the protected localization node
+expects the incoming odometry pose to describe `camera_init -> body`, while
+the EKF estimates `camera_init -> base_link`.
+
 ### `fast_anchor_interfaces`
 
 Custom interfaces:
@@ -111,6 +129,14 @@ Upstream/third-party Livox ROS driver. ROS package name is
 
 Do not modify internal code, launch, config, package.xml, or CMakeLists.txt
 unless the user explicitly asks to patch upstream code.
+
+### `src/third_party/unitree_ros2`
+
+Unitree Go2 reference/runtime source supplied by the user. `COLCON_IGNORE`
+keeps its nested packages out of the FastAnchor build. Do not add a compile
+dependency from an in-house package to `unitree_go`; the optional Python
+converter imports the message at runtime from a separately sourced Unitree
+environment.
 
 ## Algorithm Protection Rules
 

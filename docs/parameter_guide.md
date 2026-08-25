@@ -30,3 +30,20 @@ ros2 launch fast_anchor_bringup localization_only.launch.py \
   visualization_map_pcd_path:=/absolute/path/map_visualization.pcd \
   icp_map_pcd_path:=/absolute/path/map_preprocessed.pcd
 ```
+
+Optional odometry fusion is selected at launch:
+
+```bash
+ros2 launch fast_anchor_bringup localization_only.launch.py \
+  odometry_fusion_mode:=leg
+```
+
+`odometry_fusion_mode` accepts `none`, `leg`, or `wheel` and defaults to
+`none`. The default starts no EKF or adapter and retains the original direct
+FAST-LIO input path. Use `leg_odom_topic` or `wheel_odom_topic` to select the
+standard odometry input for the active mode.
+
+Fusion parameters are in
+`src/fast_anchor_bringup/config/odometry_fusion_ekf.yaml`. See
+`docs/odometry_fusion.md` before changing observation vectors or covariance
+values.
