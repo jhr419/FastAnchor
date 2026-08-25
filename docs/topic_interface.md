@@ -12,10 +12,10 @@
 These are configured through `topics.fast_lio_odom`,
 `topics.fast_lio_cloud`, and `topics.initial_pose`.
 
-With `odometry_fusion_mode:=none` (the default), localization reads `/Odometry`
-directly and no fusion topics or nodes are created. With `leg` or `wheel`, the
-bringup launch selects `/fast_anchor/fusion/fused_body_odom` as its internal
-localization odometry input. Internal fusion topics are:
+With `fusion.mode: "none"` in the unified YAML (the default), localization
+reads `/Odometry` directly and no fusion topics or nodes are created. With
+`leg` or `wheel`, bringup selects `/fast_anchor/fusion/fused_body_odom` as its
+internal localization odometry input. Internal fusion topics are:
 
 - `/leg_odom`: standard odometry converted from Go2 `SportModeState`.
 - `/wheel_odom`: default standard wheel odometry input.

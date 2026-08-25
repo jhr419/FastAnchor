@@ -6,7 +6,8 @@ FastAnchor output interfaces remain unchanged.
 
 ## Mode Selection
 
-`odometry_fusion_mode` accepts exactly three values:
+The canonical YAML key `fast_anchor_bringup.ros__parameters.fusion.mode`
+accepts exactly three values:
 
 - `none` (default): start no EKF or frame adapters; localization reads the
   original FAST-LIO `/Odometry` directly.
@@ -64,7 +65,7 @@ source /opt/ros/humble/setup.bash
 source /path/to/unitree/cyclonedds_ws/install/setup.bash
 cd ~/FastAnchor
 colcon build --symlink-install
-source install/setup.bash
+source setup.bash
 ```
 
 FastAnchor itself does not trigger a Unitree build. Unitree can still be built
@@ -75,32 +76,26 @@ separately from its own `cyclonedds_ws` when necessary.
 For the full MID360 system:
 
 ```bash
-ros2 launch fast_anchor_bringup fast_anchor_mid360.launch.py \
-  odometry_fusion_mode:=leg \
-  unitree_sportmode_topic:=/lf/sportmodestate
+ros2 launch fast_anchor_bringup fast_anchor.launch.py
 ```
 
-For a bag or separately started FAST-LIO:
-
-```bash
-ros2 launch fast_anchor_bringup localization_only.launch.py \
-  odometry_fusion_mode:=leg \
-  unitree_sportmode_topic:=/lf/sportmodestate
-```
+Before launching, set `fusion.mode: "leg"` and, when needed,
+`topics.unitree_sportmode` in `config/fast_anchor.yaml`.
 
 Use `/sportmodestate` instead when the high-rate topic is required and the
 network/CPU budget permits it.
 
 ## Use Existing Standard Odometry
 
-If another node already converts leg odometry to `nav_msgs/msg/Odometry`, skip
-the Unitree adapter:
+If another node already converts leg odometry to `nav_msgs/msg/Odometry`, set
+these values in `fast_anchor.yaml`:
 
-```bash
-ros2 launch fast_anchor_bringup localization_only.launch.py \
-  odometry_fusion_mode:=leg \
-  enable_unitree_sportmode_adapter:=false \
-  leg_odom_topic:=/your/leg_odom
+```yaml
+fusion:
+  mode: "leg"
+  enable_unitree_adapter: false
+topics:
+  leg_odom: "/your/leg_odom"
 ```
 
 The supplied message must express `twist` in its `child_frame_id`, normally
@@ -109,31 +104,33 @@ The supplied message must express `twist` in its `child_frame_id`, normally
 ## Use Wheel Odometry
 
 Wheel odometry must be a standard `nav_msgs/msg/Odometry` message whose
-`twist` is expressed in `child_frame_id`, normally `base_link`:
+`twist` is expressed in `child_frame_id`, normally `base_link`. Configure:
 
-```bash
-ros2 launch fast_anchor_bringup localization_only.launch.py \
-  odometry_fusion_mode:=wheel \
-  wheel_odom_topic:=/your/wheel_odom
+```yaml
+fusion:
+  mode: "wheel"
+topics:
+  wheel_odom: "/your/wheel_odom"
 ```
 
 The default wheel observation vector supports differential and omnidirectional
 bases by using `vx`, `vy`, and yaw rate. For a nonholonomic base, give lateral
-velocity an appropriate covariance or customize `odom1_config` in the launch
-file after validating the sensor model.
+velocity an appropriate covariance or customize `fusion.wheel_odom_config` in
+`fast_anchor.yaml` after validating the sensor model.
 
 ## Configuration And Tuning
 
-The primary fusion config is:
+The primary full-system fusion config is part of:
 
 ```text
-src/fast_anchor_bringup/config/odometry_fusion_ekf.yaml
+src/fast_anchor_bringup/config/fast_anchor.yaml
 ```
 
 Important settings:
 
 - `odom0_config`: absolute 6DoF FAST-LIO pose.
-- `odom1_config`: selected by launch: leg `vx, vy, vz`; wheel `vx, vy, vyaw`.
+- `fusion.leg_odom_config`: leg `vx, vy, vz` observation vector.
+- `fusion.wheel_odom_config`: wheel `vx, vy, vyaw` observation vector.
 - `two_d_mode`: keep `false` for full legged-robot 3D motion; set `true` only
   for a genuinely planar deployment.
 - `base_to_body_xyz/rpy`: must exactly match the localization config.

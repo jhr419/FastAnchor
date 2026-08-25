@@ -252,8 +252,7 @@ Visualization Manager:
       Hide Inactive Objects: true
     - Class: rviz_default_plugins/MoveCamera
     - Class: rviz_default_plugins/Select
-    - Class: scan_planner/PublishInitialPose
-    - Class: scan_planner/PublishGoalPose
+    - Class: rviz_default_plugins/SetGoal
     - Class: rviz_default_plugins/SetInitialPose
       Covariance x: 0.25
       Covariance y: 0.25

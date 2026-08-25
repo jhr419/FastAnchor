@@ -13,7 +13,10 @@ three third-party source trees.
   It produces fused odometry with the same `camera_init -> body` contract
   expected by the protected ICP implementation. In the default `none` mode,
   none of these fusion nodes are started.
-- `fast_anchor_bringup`: launch/config/RViz orchestration.
+- `fast_anchor_bringup`: launch/config/RViz orchestration. Its canonical
+  `fast_anchor.launch.py` reads one `fast_anchor.yaml`, generates the temporary
+  Livox network JSON, and directly starts the driver, FAST-LIO2, optional EKF,
+  localization, static TF, and RViz nodes.
 - `fast_anchor_interfaces`: custom status, ICP result, relocalization, and reset
   interfaces.
 - `fast_anchor_tools`: standalone map and evaluation utility skeletons.

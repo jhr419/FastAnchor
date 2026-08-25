@@ -1,49 +1,54 @@
 # Parameter Guide
 
-Primary system config:
+The canonical full-system configuration is:
 
 ```text
-src/fast_anchor_bringup/config/fast_anchor_localization.yaml
+src/fast_anchor_bringup/config/fast_anchor.yaml
 ```
 
-The node accepts both legacy flat parameters and grouped parameters. Important
-legacy defaults from the original package were preserved:
+`fast_anchor.launch.py` accepts only `config_file`; every runtime setting is
+managed in that YAML. The main sections are:
 
-- `scan_topic: /cloud_registered_body`
-- `scan_leaf_size: 0.25`
-- `map_leaf_size: 0.25`
+- `fast_anchor_bringup.ros__parameters.startup`: node startup switches and
+  RViz settings. MID360 and FAST-LIO2 default to enabled.
+- `maps`: map directory and PCD names. Relative paths resolve to the workspace
+  or installed package `maps/` directory.
+- `frames`, `topics`, and `extrinsics`: shared interface and transform values.
+- `fusion`: `none`, `leg`, or `wheel`, plus the selectable EKF observation
+  vectors.
+- `livox_network`: MID360 and host addresses/ports. Bringup generates the
+  driver JSON from this section at runtime.
+- `livox_lidar_publisher`: Livox ROS driver parameters.
+- `laser_mapping`: FAST-LIO2 preprocessing, mapping, publication, and noise
+  parameters.
+- `fast_anchor_localization_node`: ICP, map, initial pose, and debug settings.
+- `unitree_sportmode_to_odom` and `fast_anchor_ekf`: converter covariance and
+  EKF settings.
+
+One-click startup:
+
+```bash
+ros2 launch fast_anchor_bringup fast_anchor.launch.py
+```
+
+Use a deployment-specific copy of the unified YAML when needed:
+
+```bash
+ros2 launch fast_anchor_bringup fast_anchor.launch.py \
+  config_file:=/absolute/path/fast_anchor.yaml
+```
+
+Important behavior-protected ICP defaults remain:
+
+- `cloud_preprocess.voxel_leaf_size: 0.25`
 - `min_scan_points: 120`
-- `source_non_ground_filter_en: true`
-- `source_non_ground_min_z: -0.2`
-- `max_correspondence_distance: 2.0` in migrated YAML
-- `transformation_epsilon: 0.01`
-- `euclidean_fitness_epsilon: 0.01`
-- `max_iterations: 40`
-- `fitness_score_threshold: 2.0` in migrated YAML
-- `relocalization_interval_s: 0.2`
+- `icp.max_correspondence_distance: 2.0`
+- `icp.transformation_epsilon: 0.01`
+- `icp.euclidean_fitness_epsilon: 0.01`
+- `icp.max_iterations: 40`
+- `icp.fitness_score_threshold: 2.0`
+- `icp.relocalization_interval_s: 0.2`
 
-Map paths are intentionally relative examples. Override them at launch time:
-
-```bash
-ros2 launch fast_anchor_bringup localization_only.launch.py \
-  map_pcd_path:=/absolute/path/map_preprocessed.pcd \
-  visualization_map_pcd_path:=/absolute/path/map_visualization.pcd \
-  icp_map_pcd_path:=/absolute/path/map_preprocessed.pcd
-```
-
-Optional odometry fusion is selected at launch:
-
-```bash
-ros2 launch fast_anchor_bringup localization_only.launch.py \
-  odometry_fusion_mode:=leg
-```
-
-`odometry_fusion_mode` accepts `none`, `leg`, or `wheel` and defaults to
-`none`. The default starts no EKF or adapter and retains the original direct
-FAST-LIO input path. Use `leg_odom_topic` or `wheel_odom_topic` to select the
-standard odometry input for the active mode.
-
-Fusion parameters are in
-`src/fast_anchor_bringup/config/odometry_fusion_ekf.yaml`. See
-`docs/odometry_fusion.md` before changing observation vectors or covariance
-values.
+The older `localization_only.launch.py` and `bag_localization.launch.py`
+remain for focused testing and backward compatibility; their legacy launch
+arguments are not part of the canonical one-click configuration path.

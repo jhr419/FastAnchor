@@ -42,46 +42,50 @@ src/fast_anchor_localization/src/fast_anchor_localization_node.cpp
 在工作空间根目录执行：
 
 ```bash
+source /opt/ros/humble/setup.bash
 colcon build --symlink-install
-source install/setup.bash
+source setup.bash
 ```
+
+`setup.bash` 会加载 Unitree ROS2 的 `setup_default.sh`，然后加载 FastAnchor
+工作空间。脚本可从任意目录 source；项目尚未编译时会提示先执行上述构建命令。
 
 ## 运行
 
-如果 Livox 驱动和 FAST-LIO 已经单独启动，只启动 FastAnchor 定位节点：
+完整系统一键启动：
+
+```bash
+ros2 launch fast_anchor_bringup fast_anchor.launch.py
+```
+
+该命令只读取一个配置文件：
+
+```text
+src/fast_anchor_bringup/config/fast_anchor.yaml
+```
+
+默认会启动 MID360 驱动、FAST-LIO2、FastAnchor 定位和 RViz，并读取项目
+`maps/` 下的 `map_preprocessed.pcd` 与 `map_visualization.pcd`。
+
+`fast_anchor_mid360.launch.py` 保留为同一入口的兼容别名。使用其他统一配置：
+
+```bash
+ros2 launch fast_anchor_bringup fast_anchor.launch.py \
+  config_file:=/absolute/path/fast_anchor.yaml
+```
+
+启动开关、地图、话题、坐标系、MID360 网络、FAST-LIO2、ICP 和 EKF 参数
+全部在该 YAML 中维护。足式融合设置 `fusion.mode: "leg"`，轮式融合设置
+`fusion.mode: "wheel"`；默认 `none` 只使用 FAST-LIO2 里程计。
+
+如果 Livox 驱动和 FAST-LIO2 已经单独启动，只启动 FastAnchor 定位节点：
 
 ```bash
 ros2 launch fast_anchor_bringup localization_only.launch.py
 ```
 
-MID360 真机一键启动：
-
-```bash
-ros2 launch fast_anchor_bringup fast_anchor_mid360.launch.py
-```
-
-MID360 + Unitree Go2 足式里程计融合：
-
-```bash
-ros2 launch fast_anchor_bringup fast_anchor_mid360.launch.py \
-  odometry_fusion_mode:=leg
-```
-
-融合默认读取 `/lf/sportmodestate`。转换器仅在运行时导入
-`unitree_go/msg/SportModeState`，FastAnchor 编译不依赖也不会构建 Unitree
-包。
-
-MID360 + 标准轮式里程计融合：
-
-```bash
-ros2 launch fast_anchor_bringup fast_anchor_mid360.launch.py \
-  odometry_fusion_mode:=wheel \
-  wheel_odom_topic:=/wheel_odom
-```
-
-`odometry_fusion_mode` 默认是 `none`，此时不启动 EKF，定位节点仍直接读取
-FAST-LIO 的 `/Odometry`，行为与改动前一致。详细配置与调参见
-`docs/odometry_fusion.md`。
+Unitree 转换器仅在运行时导入 `unitree_go/msg/SportModeState`，FastAnchor
+编译不依赖也不会构建 Unitree 包。详细配置见 `docs/odometry_fusion.md`。
 
 离线 rosbag 测试：
 
@@ -95,24 +99,17 @@ ros2 launch fast_anchor_bringup bag_localization.launch.py bag_path:=/path/to/ba
 ros2 launch fast_anchor_bringup rviz.launch.py
 ```
 
-如果 `fast_anchor_mid360.launch.py` 无法 include 第三方 launch 文件，请检查当前环境中 FAST_LIO 和 livox_ros_driver2 的真实包名与 launch 文件名。
-
 ## 地图参数
 
-默认配置位于：
+将地图放入项目目录：
 
 ```text
-src/fast_anchor_bringup/config/fast_anchor_localization.yaml
+maps/map_preprocessed.pcd
+maps/map_visualization.pcd
 ```
 
-启动时可以覆盖地图路径：
-
-```bash
-ros2 launch fast_anchor_bringup localization_only.launch.py \
-  map_pcd_path:=/absolute/path/map_preprocessed.pcd \
-  visualization_map_pcd_path:=/absolute/path/map_visualization.pcd \
-  icp_map_pcd_path:=/absolute/path/map_preprocessed.pcd
-```
+路径和文件名由 `fast_anchor.yaml` 的 `maps` 段统一配置。相对目录会自动从
+工作空间或安装后的 bringup 包解析，不依赖执行命令时的当前目录。
 
 ## 主要输入话题
 

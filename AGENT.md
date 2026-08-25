@@ -67,14 +67,21 @@ System launch, runtime config, and RViz package.
 
 Important files:
 
+- `src/fast_anchor_bringup/launch/fast_anchor.launch.py`
 - `src/fast_anchor_bringup/launch/localization_only.launch.py`
 - `src/fast_anchor_bringup/launch/fast_anchor_mid360.launch.py`
 - `src/fast_anchor_bringup/launch/bag_localization.launch.py`
 - `src/fast_anchor_bringup/launch/rviz.launch.py`
-- `src/fast_anchor_bringup/config/fast_anchor_localization.yaml`
+- `src/fast_anchor_bringup/config/fast_anchor.yaml`
 - `src/fast_anchor_bringup/rviz/fast_anchor.rviz`
 
 Use this package for normal launching.
+
+`fast_anchor.launch.py` is the canonical one-click entry. It accepts only a
+`config_file` launch argument; all startup switches, paths, driver settings,
+FAST-LIO2 parameters, localization parameters, and fusion parameters live in
+`fast_anchor.yaml`. Defaults start the MID360 driver and FAST-LIO2 and resolve
+maps from the workspace/package `maps/` directory.
 
 ### `fast_anchor_fusion`
 
@@ -83,10 +90,10 @@ runtime-only Unitree `SportModeState` to `nav_msgs/Odometry` converter, and
 uses `robot_localization/ekf_node` from bringup. It intentionally has no build
 dependency on `unitree_go`.
 
-Bringup selects fusion with `odometry_fusion_mode:=none|leg|wheel`. The default
-is `none`, which starts no fusion nodes and preserves the original direct
-FAST-LIO `/Odometry` input path. Fusion must not change FastAnchor's public
-output topics, message types, or TF ownership.
+Canonical bringup selects fusion with `fusion.mode: none|leg|wheel` in
+`fast_anchor.yaml`. The default is `none`, which starts no fusion nodes and
+preserves the original direct FAST-LIO `/Odometry` input path. Fusion must not
+change FastAnchor's public output topics, message types, or TF ownership.
 
 Do not bypass the body/base frame adapter: the protected localization node
 expects the incoming odometry pose to describe `camera_init -> body`, while
@@ -227,7 +234,7 @@ relocalization_interval_s: 0.2
 Primary runtime YAML:
 
 ```text
-src/fast_anchor_bringup/config/fast_anchor_localization.yaml
+src/fast_anchor_bringup/config/fast_anchor.yaml
 ```
 
 ## Build And Run
@@ -235,8 +242,9 @@ src/fast_anchor_bringup/config/fast_anchor_localization.yaml
 Build:
 
 ```bash
+source /opt/ros/humble/setup.bash
 colcon build --symlink-install
-source install/setup.bash
+source setup.bash
 ```
 
 Localization only:
@@ -245,10 +253,10 @@ Localization only:
 ros2 launch fast_anchor_bringup localization_only.launch.py
 ```
 
-MID360 system:
+Complete MID360 + FAST-LIO2 + FastAnchor system:
 
 ```bash
-ros2 launch fast_anchor_bringup fast_anchor_mid360.launch.py
+ros2 launch fast_anchor_bringup fast_anchor.launch.py
 ```
 
 Bag test:
@@ -263,9 +271,7 @@ ros2 launch fast_anchor_bringup bag_localization.launch.py bag_path:=/path/to/ba
   design. This is not accidental.
 - The node supports both old flat parameters and newer grouped parameters such
   as `topics.fast_lio_odom`.
-- Third-party launch inclusion assumes:
-  - `livox_ros_driver2/launch_ROS2/msg_MID360_launch.py`
-  - `fast_lio/launch/mapping.launch.py`
-- If those upstream launch files differ in another checkout, update bringup or
-  pass custom launch composition. Do not edit third-party internals just for
+- The canonical launch starts the `livox_ros_driver2_node` and
+  `fastlio_mapping` executables directly so every runtime parameter can come
+  from the unified YAML. Do not edit third-party internals just for
   FastAnchor launch convenience.

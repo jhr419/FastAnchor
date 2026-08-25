@@ -7,6 +7,7 @@ FastAnchor expects a ROS2 environment with:
 - `tf2`, `tf2_ros`, `tf2_geometry_msgs`
 - PCL, `pcl_ros`, `pcl_conversions`
 - `robot_localization` for optional EKF fusion
+- `python3-yaml` for the unified bringup configuration
 - `rosidl_default_generators` for `fast_anchor_interfaces`
 
 Third-party workspace packages:
@@ -24,6 +25,10 @@ message dependency.
 Build from the workspace root:
 
 ```bash
+source /opt/ros/humble/setup.bash
 colcon build --symlink-install
-source install/setup.bash
+source setup.bash
 ```
+
+The root `setup.bash` sources Unitree's `setup_default.sh` first and then the
+FastAnchor overlay. It does not build Unitree packages inside this workspace.

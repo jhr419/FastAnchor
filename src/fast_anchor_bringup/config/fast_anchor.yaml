@@ -1,0 +1,281 @@
+# Canonical FastAnchor configuration. The one-click launch reads only this file.
+fast_anchor_bringup:
+  ros__parameters:
+    startup:
+      use_sim_time: false
+      start_livox_driver: true
+      start_fast_lio2: true
+      start_static_tf: true
+      start_rviz: true
+      rviz_config: "rviz/fast_anchor.rviz"
+
+    # Relative paths are resolved against the workspace/package. By default
+    # FastAnchor reads <workspace>/maps.
+    maps:
+      directory: "maps"
+      icp_pcd: "map_preprocessed2.pcd"
+      visualization_pcd: "map_preprocessed2.pcd"
+
+    frames:
+      map: "map"
+      odom: "camera_init"
+      base: "base_link"
+      body: "body"
+      lidar: "livox_frame"
+      unitree_odom: "unitree_odom"
+
+    topics:
+      lidar: "/livox/lidar"
+      imu: "/livox/imu"
+      fast_lio_odom: "/Odometry"
+      fast_lio_cloud: "/cloud_registered_body"
+      initial_pose: "/initialpose"
+      leg_odom: "/leg_odom"
+      wheel_odom: "/wheel_odom"
+      unitree_sportmode: "/lf/sportmodestate"
+      output_pose: "/fast_anchor/pose"
+      output_odom: "/fast_anchor/odom"
+      output_path: "/fast_anchor/path"
+      output_status: "/fast_anchor/status"
+      icp_result: "/fast_anchor/icp_result"
+      aligned_cloud: "/fast_anchor/aligned_cloud"
+      local_map: "/fast_anchor/local_map"
+      global_map: "/fast_anchor/global_map"
+      fusion:
+        fast_lio_base_odom: "/fast_anchor/fusion/fast_lio_base_odom"
+        filtered_base_odom: "/fast_anchor/fusion/filtered_base_odom"
+        fused_body_odom: "/fast_anchor/fusion/fused_body_odom"
+
+    extrinsics:
+      # T_base_body, shared by localization and the EKF frame adapter.
+      base_to_body_xyz: [-0.3, 0.0, -0.2]
+      base_to_body_rpy: [0.0, 0.0, 0.0]
+      base_to_livox_xyz: [0.3, 0.0, 0.38]
+      base_to_livox_rpy: [-0.034101, 0.7853981634, 0.0]
+
+    fusion:
+      mode: "none"  # none, leg, or wheel
+      enable_unitree_adapter: true
+      # State order: x, y, z, roll, pitch, yaw, vx, vy, vz,
+      # vroll, vpitch, vyaw, ax, ay, az.
+      leg_odom_config: [false, false, false,
+                        false, false, false,
+                        true,  true,  true,
+                        false, false, false,
+                        false, false, false]
+      wheel_odom_config: [false, false, false,
+                          false, false, false,
+                          true,  true,  false,
+                          false, false, true,
+                          false, false, false]
+
+    # The launch generates the Livox driver JSON from these values at runtime.
+    livox_network:
+      lidar_type: 8
+      lidar_ports:
+        cmd_data_port: 56100
+        push_msg_port: 56200
+        point_data_port: 56300
+        imu_data_port: 56400
+        log_data_port: 56500
+      host:
+        ip: "192.168.123.98"
+        cmd_data_port: 56101
+        push_msg_port: 56201
+        point_data_port: 56301
+        imu_data_port: 56401
+        log_data_ip: ""
+        log_data_port: 56501
+      lidar:
+        ip: "192.168.123.20"
+        pcl_data_type: 1
+        pattern_mode: 0
+        extrinsic:
+          roll: 0.0
+          pitch: 0.0
+          yaw: 0.0
+          # Livox expects translation in integer millimetres.
+          x: 0
+          y: 0
+          z: 0
+
+livox_lidar_publisher:
+  ros__parameters:
+    xfer_format: 1
+    multi_topic: 0
+    data_src: 0
+    publish_freq: 10.0
+    output_data_type: 0
+    lvx_file_path: ""
+    cmdline_input_bd_code: "livox0000000001"
+
+# The bundled fast_lio package implements the FAST-LIO2 frontend.
+laser_mapping:
+  ros__parameters:
+    feature_extract_enable: false
+    point_filter_num: 3
+    max_iteration: 3
+    filter_size_surf: 0.5
+    filter_size_map: 0.5
+    cube_side_length: 1000.0
+    runtime_pos_log_enable: false
+
+    common:
+      lid_topic: "/livox/lidar"
+      imu_topic: "/livox/imu"
+      time_sync_en: false
+      time_offset_lidar_to_imu: 0.0
+
+    rosbag:
+      enable: false
+      path: ""
+      storage_id: "sqlite3"
+      auto_shutdown: true
+
+    localization:
+      # Keep LiDAR updates enabled; true degenerates into pure IMU integration.
+      odom_only_mode: false
+
+    preprocess:
+      lidar_type: 1
+      scan_line: 4
+      blind: 0.5
+      timestamp_unit: 3
+      scan_rate: 10
+      input_rotation_rpy_rad: [-0.034101, 0.7853981634, 0.0]
+
+    mapping:
+      acc_cov: 0.1
+      gyr_cov: 0.1
+      b_acc_cov: 0.0001
+      b_gyr_cov: 0.0001
+      fov_degree: 360.0
+      det_range: 100.0
+      height_filter_en: false
+      height_filter_local_map_en: false
+      h_min: -10.0
+      h_max: 0.35
+      dynamic_filter_en: true
+      dynamic_filter_min_range: 0.5
+      dynamic_filter_max_range: 4.0
+      dynamic_filter_search_radius: 0.6
+      dynamic_filter_min_neighbors: 3
+      extrinsic_est_en: true
+      extrinsic_T: [-0.016683, -0.005301, 0.054252]
+      extrinsic_R: [0.999883, -0.000407, -0.015288,
+                    0.000355, 0.999994, -0.003396,
+                    0.015289, 0.003390, 0.999877]
+
+    publish:
+      path_en: true
+      effect_map_en: true
+      map_en: false
+      scan_publish_en: true
+      dense_publish_en: true
+      scan_bodyframe_pub_en: true
+
+    pcd_save:
+      pcd_save_en: false
+      pcd_save_enable: 0
+      interval: -1
+
+fast_anchor_localization_node:
+  ros__parameters:
+    publish_tf: true
+    publish_base_tf: true
+    odom_coincident_with_base: false
+    publish_map_cloud: true
+
+    use_initial_pose_param: false
+    initial_pose_xyz: [5.93438, 5.90442, 0.0]
+    initial_pose_rpy: [0.0, 0.0, 0.0]
+
+    cloud_preprocess:
+      voxel_leaf_size: 0.25
+      min_range: 0.5
+      max_range: 60.0
+      enable_height_filter: true
+      min_z: -0.2
+      max_z: 3.0
+
+    map:
+      frame_id: "map"
+      voxel_leaf_size: 0.25
+      publish_global_map: true
+      publish_local_map: true
+      local_map_radius: 30.0
+
+    min_scan_points: 120
+
+    icp:
+      max_iterations: 40
+      max_correspondence_distance: 2.0
+      transformation_epsilon: 0.01
+      euclidean_fitness_epsilon: 0.01
+      fitness_score_threshold: 2.0
+      relocalization_interval_s: 0.2
+
+    pose_fusion:
+      smooth_correction: false
+      correction_alpha: 1.0
+      max_translation_jump: 0.0
+      max_rotation_jump_deg: 0.0
+      reject_bad_icp_result: true
+
+    debug:
+      publish_aligned_cloud: true
+      publish_local_map: true
+      print_icp_score: true
+
+unitree_sportmode_to_odom:
+  ros__parameters:
+    velocity_in_world_frame: true
+    drop_on_error: false
+    pose_covariance_diagonal: [0.04, 0.04, 0.09, 0.03, 0.03, 0.05]
+    twist_covariance_diagonal: [0.04, 0.04, 0.09, 0.04, 0.04, 0.05]
+
+fast_anchor_ekf:
+  ros__parameters:
+    frequency: 50.0
+    sensor_timeout: 0.2
+    two_d_mode: false
+    transform_time_offset: 0.0
+    transform_timeout: 0.05
+    print_diagnostics: true
+    publish_acceleration: false
+    publish_tf: false
+    reset_on_time_jump: true
+
+    odom0_config: [true,  true,  true,
+                   true,  true,  true,
+                   false, false, false,
+                   false, false, false,
+                   false, false, false]
+    odom0_queue_size: 20
+    odom0_nodelay: false
+    odom0_differential: false
+    odom0_relative: false
+    odom0_pose_use_child_frame: false
+
+    odom1_queue_size: 20
+    odom1_nodelay: false
+    odom1_differential: false
+    odom1_relative: false
+    use_control: false
+
+    process_noise_covariance: [
+      0.03, 0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,
+      0.0,  0.03, 0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,
+      0.0,  0.0,  0.04, 0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,
+      0.0,  0.0,  0.0,  0.02, 0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,
+      0.0,  0.0,  0.0,  0.0,  0.02, 0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,
+      0.0,  0.0,  0.0,  0.0,  0.0,  0.03, 0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,
+      0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.08, 0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,
+      0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.08, 0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,
+      0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.10, 0.0,  0.0,  0.0,  0.0,  0.0,  0.0,
+      0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.04, 0.0,  0.0,  0.0,  0.0,  0.0,
+      0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.04, 0.0,  0.0,  0.0,  0.0,
+      0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.05, 0.0,  0.0,  0.0,
+      0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.08, 0.0,  0.0,
+      0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.08, 0.0,
+      0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.10]
